@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import logging
 import math
@@ -27,16 +28,19 @@ CHUNK_OVERLAP = 160
 MAX_HISTORY_TURNS = 20
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-astra")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+CHROMA_PATH = Path(os.getenv("CHROMA_PATH", str(APP_DIRECTORY.parent / "data" / "chroma")))
+CHROMA_COLLECTION = "sourcewell_chunks"
 IS_PRODUCTION = os.getenv("ENVIRONMENT", "development") == "production"
 logger = logging.getLogger(__name__)
 embedding_state = "not_loaded"
+vector_store_state = "not_initialized"
 
 app = FastAPI(title="Sourcewell", version="1.0.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
 
-# Each browser has a random cookie and its own in-memory library.
-# The library clears when the server restarts; durable storage is a production task.
+# ChromaDB persists chunk text and vectors locally; this dictionary is a session cache.
 libraries: dict[str, list[dict[str, Any]]] = {}
+loaded_sessions: set[str] = set()
 conversations: dict[str, list[dict[str, Any]]] = {}
 FOLLOW_UP_PATTERN = re.compile(r"\b(?:it|that|those|them|there|they|also|instead|what about|how about|and|same|more|less|what if)\b", re.IGNORECASE)
 STOP_WORDS = set("a an and are as at be been but by for from had has have he her his how i in is it its of on or our she that the their them there these they this to was we were what when where which who will with you your can could would should about into than then".split())
@@ -46,7 +50,7 @@ def get_session_id(request: Request, response: Response) -> str:
     session_id = request.cookies.get("sourcewell_session")
     if not session_id or len(session_id) > 100:
         session_id = secrets.token_urlsafe(32)
-        response.set_cookie("sourcewell_session", session_id, httponly=True, secure=IS_PRODUCTION, samesite="strict", max_age=86400)
+        response.set_cookie("sourcewell_session", session_id, httponly=True, secure=IS_PRODUCTION, samesite="strict", max_age=30 * 86400)
     libraries.setdefault(session_id, [])
     conversations.setdefault(session_id, [])
     return session_id
@@ -113,6 +117,102 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
     return [vector.tolist() for vector in get_embedding_model().embed(texts)]
 
 
+@lru_cache(maxsize=1)
+def get_vector_collection() -> Any:
+    """Open the local persistent Chroma collection using the app's own embeddings."""
+    global vector_store_state
+    import chromadb
+
+    CHROMA_PATH.mkdir(parents=True, exist_ok=True)
+    client = chromadb.PersistentClient(path=str(CHROMA_PATH))
+    collection = client.get_or_create_collection(
+        name=CHROMA_COLLECTION,
+        metadata={"hnsw:space": "cosine"},
+        embedding_function=None,
+    )
+    vector_store_state = "ready"
+    return collection
+
+
+def session_key(session_id: str) -> str:
+    # Store a one-way session identifier in Chroma instead of the cookie secret.
+    return hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+
+
+def persist_document(session_id: str, document: dict[str, Any]) -> None:
+    global vector_store_state
+    chunks = document["chunks"]
+    if not chunks or any(not chunk.get("embedding") for chunk in chunks):
+        vector_store_state = "unavailable"
+        raise RuntimeError("The document has no complete embedding set to store in ChromaDB.")
+    collection = get_vector_collection()
+    skey = session_key(session_id)
+    collection.upsert(
+        ids=[chunk["vector_id"] for chunk in chunks],
+        embeddings=[chunk["embedding"] for chunk in chunks],
+        documents=[chunk["text"] for chunk in chunks],
+        metadatas=[
+            {
+                "session_key": skey,
+                "document_id": document["id"],
+                "filename": document["name"],
+                "chunk_number": chunk["number"],
+                "characters": document["characters"],
+            }
+            for chunk in chunks
+        ],
+    )
+    vector_store_state = "ready"
+
+
+def restore_session_library(session_id: str) -> list[dict[str, Any]]:
+    global vector_store_state
+    library = libraries.setdefault(session_id, [])
+    if session_id in loaded_sessions:
+        return library
+    try:
+        result = get_vector_collection().get(
+            where={"session_key": session_key(session_id)},
+            include=["documents", "metadatas", "embeddings"],
+        )
+        grouped: dict[str, dict[str, Any]] = {}
+        for vector_id, chunk_text_value, metadata, embedding in zip(
+            result["ids"], result["documents"], result["metadatas"], result["embeddings"]
+        ):
+            document_id = metadata["document_id"]
+            document = grouped.setdefault(
+                document_id,
+                {
+                    "id": document_id,
+                    "name": metadata["filename"],
+                    "text": "",
+                    "characters": metadata["characters"],
+                    "chunks": [],
+                },
+            )
+            document["chunks"].append(
+                {
+                    "number": metadata["chunk_number"],
+                    "text": chunk_text_value,
+                    "terms": tokenize(chunk_text_value),
+                    "name": metadata["filename"],
+                    "embedding": embedding.tolist() if hasattr(embedding, "tolist") else list(embedding),
+                    "vector_id": vector_id,
+                }
+            )
+        restored = sorted(grouped.values(), key=lambda item: item["name"].casefold())
+        for document in restored:
+            document["chunks"].sort(key=lambda item: item["number"])
+        libraries[session_id] = restored
+        loaded_sessions.add(session_id)
+        vector_store_state = "ready"
+        return restored
+    except Exception as exc:
+        vector_store_state = "unavailable"
+        logger.exception("Could not restore a session from ChromaDB: %s", type(exc).__name__)
+        raise
+
+
 def build_chunks(text: str, filename: str, with_embeddings: bool = True) -> list[dict[str, Any]]:
     global embedding_state
     chunks = [
@@ -131,7 +231,13 @@ def build_chunks(text: str, filename: str, with_embeddings: bool = True) -> list
     return chunks
 
 
-def retrieve(question: str, library: list[dict[str, Any]], *, use_semantic: bool = True) -> list[dict[str, Any]]:
+def retrieve(
+    question: str,
+    library: list[dict[str, Any]],
+    *,
+    use_semantic: bool = True,
+    session_id: str | None = None,
+) -> list[dict[str, Any]]:
     global embedding_state
     query_terms = list(dict.fromkeys(tokenize(question)))
     chunks = [chunk for document in library for chunk in document["chunks"]]
@@ -169,15 +275,30 @@ def retrieve(question: str, library: list[dict[str, Any]], *, use_semantic: bool
     if use_semantic and embedded:
         try:
             query_vector = embed_texts([f"query: {question}"])[0]
-            query_norm = math.sqrt(sum(value * value for value in query_vector)) or 1.0
-            for index in embedded:
-                vector = chunks[index]["embedding"]
-                vector_norm = math.sqrt(sum(value * value for value in vector)) or 1.0
-                semantic_scores[index] = sum(a * b for a, b in zip(query_vector, vector)) / (query_norm * vector_norm)
+            vector_indices = {chunk.get("vector_id"): index for index, chunk in enumerate(chunks) if chunk.get("vector_id")}
+            if session_id and vector_indices:
+                global vector_store_state
+                result = get_vector_collection().query(
+                    query_embeddings=[query_vector],
+                    n_results=min(len(vector_indices), 100),
+                    where={"session_key": session_key(session_id)},
+                    include=["distances"],
+                )
+                for vector_id, distance in zip(result["ids"][0], result["distances"][0]):
+                    if vector_id in vector_indices:
+                        semantic_scores[vector_indices[vector_id]] = -float(distance)
+                vector_store_state = "ready"
+            else:
+                query_norm = math.sqrt(sum(value * value for value in query_vector)) or 1.0
+                for index in embedded:
+                    vector = chunks[index]["embedding"]
+                    vector_norm = math.sqrt(sum(value * value for value in vector)) or 1.0
+                    semantic_scores[index] = sum(a * b for a, b in zip(query_vector, vector)) / (query_norm * vector_norm)
             embedding_state = "ready"
         except Exception as exc:
+            vector_store_state = "unavailable" if session_id else vector_store_state
             embedding_state = "unavailable"
-            logger.warning("Semantic query failed; using lexical retrieval: %s", type(exc).__name__)
+            logger.warning("Semantic query failed; using local vectors or lexical retrieval: %s", type(exc).__name__)
 
     bm25_order = sorted(bm25_scores, key=bm25_scores.get, reverse=True)
     semantic_order = sorted(semantic_scores, key=semantic_scores.get, reverse=True)
@@ -290,14 +411,20 @@ async def status() -> dict[str, str | None]:
         "retrieval": "hybrid",
         "embedding_model": EMBEDDING_MODEL,
         "embedding_state": embedding_state,
+        "vector_store": "chroma",
+        "vector_store_state": vector_store_state,
     }
 
 
 @app.get("/api/documents")
 async def list_documents(request: Request, response: Response) -> dict[str, Any]:
     session_id = get_session_id(request, response)
+    try:
+        await asyncio.to_thread(restore_session_library, session_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The local ChromaDB store is unavailable.") from exc
     docs = libraries[session_id]
-    return {"documents": [{"id": doc["id"], "name": doc["name"], "chunks": len(doc["chunks"]), "characters": len(doc["text"])} for doc in docs]}
+    return {"documents": [{"id": doc["id"], "name": doc["name"], "chunks": len(doc["chunks"]), "characters": doc.get("characters", len(doc["text"]))} for doc in docs]}
 
 
 @app.get("/api/chat/history")
@@ -316,6 +443,10 @@ async def clear_chat_history(request: Request, response: Response) -> dict[str, 
 @app.post("/api/documents", status_code=201)
 async def upload_document(request: Request, response: Response, file: UploadFile = File(...)) -> dict[str, Any]:
     session_id = get_session_id(request, response)
+    try:
+        await asyncio.to_thread(restore_session_library, session_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The local ChromaDB store is unavailable.") from exc
     filename = Path(file.filename or "").name
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     await file.close()
@@ -326,7 +457,13 @@ async def upload_document(request: Request, response: Response, file: UploadFile
         raise HTTPException(status_code=400, detail="The file is empty.")
     chunks = await asyncio.to_thread(build_chunks, text, filename)
     document = {"id": secrets.token_urlsafe(10), "name": filename[:180], "text": text,
-                "chunks": chunks}
+                "characters": len(text), "chunks": chunks}
+    for chunk in chunks:
+        chunk["vector_id"] = f"{document['id']}:{chunk['number']}"
+    try:
+        await asyncio.to_thread(persist_document, session_id, document)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not persist this document's vectors in local ChromaDB. Check the embedding model and storage path, then try again.") from exc
     libraries[session_id].append(document)
     return {"document": {"id": document["id"], "name": document["name"], "chunks": len(chunks), "characters": len(text)}}
 
@@ -334,6 +471,18 @@ async def upload_document(request: Request, response: Response, file: UploadFile
 @app.delete("/api/documents/{document_id}")
 async def delete_document(document_id: str, request: Request, response: Response) -> dict[str, bool]:
     session_id = get_session_id(request, response)
+    try:
+        await asyncio.to_thread(restore_session_library, session_id)
+        document = next((doc for doc in libraries[session_id] if doc["id"] == document_id), None)
+        if not document:
+            raise HTTPException(status_code=404, detail="Document not found.")
+        ids = [chunk["vector_id"] for chunk in document["chunks"] if chunk.get("vector_id")]
+        if ids:
+            await asyncio.to_thread(get_vector_collection().delete, ids=ids)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not delete the document from local ChromaDB.") from exc
     before = len(libraries[session_id])
     libraries[session_id] = [doc for doc in libraries[session_id] if doc["id"] != document_id]
     if len(libraries[session_id]) == before:
@@ -344,11 +493,15 @@ async def delete_document(document_id: str, request: Request, response: Response
 @app.post("/api/chat")
 async def chat(body: QuestionRequest, request: Request, response: Response) -> dict[str, Any]:
     session_id = get_session_id(request, response)
+    try:
+        await asyncio.to_thread(restore_session_library, session_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The local ChromaDB store is unavailable.") from exc
     question = body.question.strip()
     history = conversations[session_id]
     search_question = contextualize_follow_up(question, history)
     context_question = history[-1]["question"] if search_question != question else ""
-    matches = await asyncio.to_thread(retrieve, search_question, libraries[session_id])
+    matches = await asyncio.to_thread(retrieve, search_question, libraries[session_id], session_id=session_id)
     if not matches:
         answer = "I could not find a relevant passage in your documents. Try different wording or upload a document about this topic."
         return save_chat_turn(session_id, question, answer, [], "abstained")
@@ -371,3 +524,4 @@ async def chat(body: QuestionRequest, request: Request, response: Response) -> d
         raise HTTPException(status_code=502, detail="The model request failed. Check the server API key and model setting.") from exc
     answer = re.sub(r"\s+", " ", result.output_text or "The model did not return text.").strip()
     return save_chat_turn(session_id, question, answer, sources, "generated")
+
