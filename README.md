@@ -111,7 +111,7 @@ For a walkthrough, see [the demo talk track](docs/DEMO_WALKTHROUGH.md). It cover
 
 ## Demo data
 
-Use `sample-northstar-handbook.pdf` or the matching `.txt` file. Both contain fictional policies. Example question: “Which days are the team's in-office collaboration days?”
+Two fictional sample collections are available: `sample-northstar-handbook.pdf` and `sample-lakeside-community-center-guide.pdf`, each with a matching text file. Use [the Lakeside practice questions](docs/COMMUNITY_CENTER_SAMPLE_QUESTIONS.md) to try answerable and intentionally unsupported questions against the second document.
 
 ## Screenshot
 
