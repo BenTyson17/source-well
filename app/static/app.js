@@ -80,7 +80,7 @@ function addMessage(role, text, sources = []) {
       const sourceList = document.createElement('div'); sourceList.className = 'source-list';
       for (const source of sources) {
         const card = document.createElement('details'); card.className = 'source-card'; card.id = `source-${source.number}`;
-        const title = document.createElement('summary'); title.textContent = `[${source.number}] ${source.name} · passage ${source.passage}`;
+        const title = document.createElement('summary'); title.textContent = `Source ${source.number}`;
         const excerpt = document.createElement('p'); excerpt.textContent = source.text;
         card.append(title, excerpt); sourceList.append(card);
       }
