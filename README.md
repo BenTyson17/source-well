@@ -101,7 +101,7 @@ The demo stores documents in process memory. A restart or scale-out loses the li
 
 Codex was used as a coding assistant to scaffold and revise the app, add retrieval and UI features, and draft documentation. The design goal was to keep answers short and source-backed. When API usage was unavailable, the app kept a no-key extractive path. The evaluation also exposed that unsupported questions can still retrieve unrelated evidence; that is a limitation to explain, not a solved problem.
 
-The assignment asks for the author's own thoughts. **Use [the reflection worksheet](docs/PERSONAL_REFLECTIONS_TEMPLATE.md) to write this section in your own words before submitting.** The paragraphs above describe the tool use and observed trade-offs; they are not a substitute for your personal reflection.
+The assignment asks for the author's own thoughts. **Review and personalize [the reflection draft](docs/PERSONAL_REFLECTION.md) before submitting.** It is grounded in this project's actual decisions and review, but you should change anything that does not match your own perspective.
 
 ## Potential next steps with more time
 
@@ -117,6 +117,6 @@ Use `sample-northstar-handbook.pdf` or the matching `.txt` file. Both contain fi
 
 ![Sourcewell upload screen](screenshots/home.jpg)
 
-The screenshot above shows the upload screen. **Still required:** add a second genuine application screenshot in this folder showing a question and its highlighted answer with a citation. A short demo video is optional.
+The screenshot above shows the upload screen. **Still required:** run the app, upload the fictional sample handbook, ask a question, and save a genuine screenshot showing the highlighted answer and citation as screenshots/answer.png. Add it below before submitting. A short demo video is optional.
 
 `requirements-lock.txt` records the exact dependency versions installed for this build. Use it for deployment and repeatable setup.
