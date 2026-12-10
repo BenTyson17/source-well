@@ -1,6 +1,6 @@
 # AWS production and scaling plan
 
-This is a target architecture for a production version of Sourcewell. The current app is a local/demo deployment; it has not been deployed to AWS. Service sizes and costs should be selected only after measuring expected traffic, document sizes, retention requirements, and model usage.
+This is a target architecture for a production version of Sourcewell. The current app uses a local persistent ChromaDB collection for document vectors; it has not been deployed to AWS. The proposed AWS version migrates those vectors and document metadata into shared RDS PostgreSQL with pgvector. Service sizes and costs should be selected only after measuring expected traffic, document sizes, retention requirements, and model usage.
 
 ## Proposed architecture
 
@@ -58,3 +58,4 @@ flowchart LR
 RDS automated backups and Multi-AZ options are available for recovery and availability planning ([RDS backup documentation](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithAutomatedBackups.html), [RDS Multi-AZ documentation](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZSingleStandby.html)).
 
 This architecture introduces managed services and operating costs. It is a scale-up plan, not a claim that this small assignment needs them.
+
