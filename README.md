@@ -28,6 +28,8 @@ Never commit the key. On a hosted service, add it in the host's secret/environme
 ```mermaid
 flowchart LR
   U[Browser UI] -->|multipart upload / JSON question| F[FastAPI]
+  F --> H[Per-session chat history, in memory]
+  H --> F
   F --> P[PDF or UTF-8 text extraction]
   P --> C[Overlapping text chunks]
   C --> R[BM25 + local BGE embeddings]
@@ -50,6 +52,29 @@ flowchart LR
 - **Session/data:** A random HTTP-only browser cookie separates in-memory libraries between browser sessions. Files are not written to disk, and all libraries disappear on process restart. This is a demo isolation mechanism, not user authentication.
 - **Conversation history:** Up to 20 question-and-answer turns are retained per browser session while the server runs, restored after a page refresh, and available to resolve short follow-up questions. Use **Clear history** to remove the current session's conversation. History is in memory and clears on server restart.
 
+### Options considered
+
+| Area | Options considered | Choice in this prototype and reason |
+|---|---|---|
+| Answer LLM | Hosted OpenAI Responses API; no-key extractive answer | The selected generator is the OpenAI Responses API, using OPENAI_MODEL (default gpt-6.2-astra); the local extractive fallback keeps the demo usable without API credentials or usage charges. No multi-provider or model bake-off was performed. |
+| Embeddings | Hosted embedding API; local sentence-transformer/ONNX model | FastEmbed with BAAI/bge-small-en-v1.5 keeps embedding inference local and avoids per-request embedding charges. First use downloads the model. |
+| Retrieval store | In-memory vectors; PostgreSQL/pgvector; managed vector service | In-memory vectors fit a small single-process demo. They are lost on restart and are not shared between instances. AWS production option: RDS PostgreSQL with pgvector. |
+| Orchestration | LangChain/LlamaIndex; direct Python pipeline | Direct FastAPI functions keep ingestion, ranking, and prompting explicit and easy to inspect at this scale. |
+
+### Prompt, context, guardrails, and quality
+
+- **Context:** Text is chunked at about 1,100 characters with 160 characters of overlap. The ranker returns at most four passages. The prompt includes those passages, the current question, and up to six recent dialogue turns; only the previous question is added to retrieval when a follow-up appears short or referential. Session history is capped at 20 turns.
+- **Prompt rules:** The generated-answer prompt requests one concise sentence, asks the model to use document passages for factual claims, asks for [n] citations, and treats both source text and conversation history as untrusted input. The extractive fallback also filters out question-like lines copied from a handbook.
+- **Implemented input and UI protections:** Uploads are limited to PDF/TXT/Markdown, 8 MB, and 200 PDF pages; scanned PDFs that lack extractable text are rejected. The API validates question length. The browser inserts answer and document text with DOM text nodes or textContent, not HTML interpolation. Session cookies are HTTP-only and SameSite strict.
+- **Limits:** The prompt is not a security boundary. There is no citation verifier, calibrated confidence threshold, robust unsupported-question abstention, authentication, rate limiting, or per-user durable storage. The included evaluation found unsupported prompts still retrieved passages; see evaluation/results.json. Do not treat this demo as an authority for real workplace policy.
+- **Measured retrieval quality:** The included 22-question sample set contains 18 answerable paraphrases and four unsupported prompts. Both BM25-only and hybrid retrieval achieved 18/18 Recall@4 on this small, single-document set; that result does not show a hybrid lift and does not measure answer faithfulness or abstention.
+- **Observability:** Implemented logs report embedding failures and lexical fallback. The app has a health endpoint, but no structured request logs, traces, latency/error/cost metrics, dashboards, or alerts. Those belong in a production deployment.
+
+### Engineering standards followed and skipped
+
+- **Followed:** Direct dependencies and a full lock file are pinned; secrets and local environments are ignored by Git; API request models have length constraints; uploads have byte/page/type limits; browser text is rendered safely; routes return bounded errors; session cookies are HTTP-only; a small labeled retrieval evaluation is checked into the repo.
+- **Skipped for this time-boxed demo:** Automated unit/integration tests, formatter/linter/type-check CI, authentication/authorization, durable data migrations, rate limits, malware scanning, citation validation, load testing, structured observability, and a formal threat model. Syntax checks and the retrieval evaluation are not a substitute for a test suite.
+
 ## Quality checks and limitations
 
 Run `.\\.venv\\Scripts\\python.exe evaluation/run_evaluation.py` to compare BM25-only and hybrid Recall@4 on the 18 labeled answerable questions in `evaluation/questions.json`; the same set includes four unsupported prompts for manual abstention review. The measured output is recorded in `evaluation/results.json`. Recall@4 only checks whether a chunk contains the expected evidence phrase. It does not measure answer correctness, citation faithfulness, or whether unsupported prompts are safely declined. Review those behaviors in the app, and add more documents and independently labeled examples before drawing broad conclusions.
@@ -60,7 +85,9 @@ This version has no OCR, durable storage, account login, rate limiting, automate
 
 Before a real deployment: implement real authentication and authorization, signed/rotating session cookies, per-user storage and deletion, malware and file-content checks, rate limits, and request-size/page limits. Move documents to private object storage and metadata/chunks to a managed database; add a background ingestion queue for larger libraries. Add a curated retrieval/answer evaluation set, citation validation, structured logs, latency/error/cost metrics, backups, secret rotation, and deployment CI. OCR, multi-instance scaling, and data-retention controls should follow actual user needs.
 
-## Deploy to Render
+For a concrete hyperscaler design, see [AWS deployment plan](docs/AWS_DEPLOYMENT.md). This is a design proposal; the app has not been deployed to AWS.
+
+## Optional hosted demo (Render)
 
 1. Push this folder as the root of a GitHub repository.
 2. Create a Render **Web Service** connected to that repo.
@@ -70,11 +97,17 @@ Before a real deployment: implement real authentication and authorization, signe
 
 The demo stores documents in process memory. A restart or scale-out loses the library; do not present this as durable storage.
 
-## AI-assisted development
+## AI-assisted development and reflection draft
 
-I used Codex to scaffold the application and help build the retrieval and answer flow. I asked for answers to stay to one concise sentence so employees can scan them easily. When I found that an API key did not provide free usage credits, I kept the demo usable without paid calls by adding a cited extractive fallback. I reviewed the code path and README and kept the retrieved excerpts visible so an answer can be checked against its source. The main trade-off is that lexical retrieval and sentence overlap are simple and inexpensive, but can miss paraphrases or choose an incomplete sentence. Before using this with real policies, I would test it against a labeled set of employee questions and have a human review unsupported or ambiguous answers.
+Codex was used as a coding assistant to scaffold and revise the app, add retrieval and UI features, and draft documentation. The design goal was to keep answers short and source-backed. When API usage was unavailable, the app kept a no-key extractive path. The evaluation also exposed that unsupported questions can still retrieve unrelated evidence; that is a limitation to explain, not a solved problem.
 
-For a walkthrough, see [the demo talk track](docs/DEMO_WALKTHROUGH.md). I would explain the BM25 plus embedding retrieval trade-off, how the prompt limits generated answers to supplied passages, why citations open the evidence, and what authentication, storage, evaluation, and monitoring would need to change before production.
+The assignment asks for the author's own thoughts. **Use [the reflection worksheet](docs/PERSONAL_REFLECTIONS_TEMPLATE.md) to write this section in your own words before submitting.** The paragraphs above describe the tool use and observed trade-offs; they are not a substitute for your personal reflection.
+
+## Potential next steps with more time
+
+The highest-value engineering follow-ups are improving unsupported-question handling, validating that each citation supports its answer, and expanding the evaluation set across multiple documents with human review. Automated API/UI tests, durable per-user storage, real authentication, and operational metrics should come before scaling or using real policy documents. Choose which improvement you would prioritize in your personal reflection.
+
+For a walkthrough, see [the demo talk track](docs/DEMO_WALKTHROUGH.md). It covers the BM25 plus embedding retrieval trade-off, evidence citations, the no-key fallback, and production gaps.
 
 ## Demo data
 
@@ -84,6 +117,6 @@ Use `sample-northstar-handbook.pdf` or the matching `.txt` file. Both contain fi
 
 ![Sourcewell upload screen](screenshots/home.jpg)
 
-The screenshot above shows the upload screen. For a complete submission, add a second screenshot in this folder showing a question answered with a citation.
+The screenshot above shows the upload screen. **Still required:** add a second genuine application screenshot in this folder showing a question and its highlighted answer with a citation. A short demo video is optional.
 
 `requirements-lock.txt` records the exact dependency versions installed for this build. Use it for deployment and repeatable setup.
