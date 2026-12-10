@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f5ef"><title>Sourcewell - Ask your documents</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark">s</span><span><b>sourcewell</b><small>DOCUMENT INTELLIGENCE</small></span></a>
+      <div class="section-label">WORKSPACE</div><div class="nav active"><span>✳</span> Ask your library</div>
+      <div class="library-title"><span>YOUR SOURCES</span><span id="doc-count">0</span></div>
+      <div id="documents" class="documents"><p class="empty-docs">Documents you add<br>will appear here.</p></div>
+      <div class="sidebar-note"><span class="note-mark">●</span><span><b>Session isolated</b><small>This browser has its own temporary library.</small></span></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><span>Workspace <i>/</i> <b>Ask your library</b></span><span class="session"><i></i> LOCAL SESSION</span></header>
+      <section class="workspace">
+        <div class="hero" id="hero">
+          <div class="eyebrow"><span></span> YOUR PERSONAL RESEARCH DESK</div>
+          <h1>Good questions<br>find <em>good answers.</em></h1>
+          <p class="intro">Bring your documents together. Ask naturally.<br>Every answer points back to its source.</p>
+          <div class="upload" id="dropzone"><div class="upload-glyph">↑</div><b>Start with your sources</b><p>Drop files here, or <button id="browse" class="link-button" type="button">browse files</button></p><div class="formats"><span>PDF</span><span>TXT</span><span>MD</span><small>Up to 8 MB per file</small></div><input id="file-input" type="file" accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown" multiple hidden></div>
+          <div class="suggestion-label">TRY A QUESTION</div><div class="suggestions"><button data-question="Which days are the team's in-office collaboration days?">Find a policy detail <span>↗</span></button><button data-question="What are the main topics in these documents?">Summarize the library <span>↗</span></button></div>
+        </div>
+        <div class="chat" id="chat" hidden><div class="chat-head"><div class="eyebrow"><span></span> YOUR PERSONAL RESEARCH DESK</div><h2>Ask your library.</h2><p>Answers are grounded in passages from your sources.</p></div><div id="messages" class="messages"></div></div>
+      </section>
+      <footer class="composer-area"><form id="question-form" class="composer"><button id="attach" class="plus" type="button" aria-label="Add sources">＋</button><input id="question" type="text" placeholder="Ask a question about your documents…" autocomplete="off"><button id="send" class="send" type="submit" aria-label="Send question">→</button></form><p id="mode-note">Upload files to begin. Text is extracted locally by this server.</p></footer>
+    </main>
+  </div>
+  <div id="toast" role="status" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+NORTHSTAR ANALYTICS
+TEAM HANDBOOK - SAMPLE DOCUMENT
+Revision 1 | 10 December 2026
+
+ABOUT THIS SAMPLE
+This fictional handbook was created for testing a document question-answering application. It contains sample workplace policies only. Northstar Analytics and all policies below are fictional.
+
+HYBRID WORK
+Northstar teams work from the office on Tuesdays and Wednesdays for collaboration. Employees may work remotely on the other weekdays when their role allows it. A manager can approve a different arrangement for a project or an accessibility need. Employees should keep their calendar location current and tell their team when plans change. The company does not require employees to work from a particular city, but each team must agree on reasonable overlap hours with its manager.
+
+TIME OFF
+Full-time employees receive 18 days of paid time off each calendar year, in addition to local public holidays. Requests for more than five consecutive working days should be submitted at least 10 working days in advance. Shorter requests should normally be submitted at least three working days ahead. Managers respond within two working days when possible. Unused days do not roll over into the next year, except where local law requires it. Sick leave should be reported to the manager as soon as practical; a medical certificate is not required for absences of three working days or fewer.
+
+LEARNING AND DEVELOPMENT
+Each full-time employee may claim up to $1,200 per calendar year for job-related learning. Eligible costs include course fees, professional books, and certification exams. The employee should get manager approval before making a purchase. Submit an itemized receipt and a short note explaining the work connection through the expense portal within 30 days of purchase. The allowance cannot be transferred to another employee or used for hardware, travel, or general entertainment.
+
+HOME OFFICE EQUIPMENT
+After completing 30 days of employment, employees may claim up to $400 once per calendar year for essential home office equipment. A monitor, keyboard, and ergonomic chair are examples of eligible items. Get manager approval before buying an item that costs more than $150. Submit the receipt through the expense portal within 30 days. The company does not reimburse internet service, personal devices, or furniture purchased before the employee's start date.
+
+BUSINESS TRAVEL
+Business travel must be approved by the employee's manager before booking. Use the company travel portal for flights and hotels. Choose economy class for flights under six hours. For longer flights, the manager may approve a different class when there is a clear business need. Employees should select a reasonably priced hotel near the work location and keep itemized receipts for lodging and ground transport. Meals are reimbursed up to $60 per travel day; alcohol is not reimbursable. Submit a travel expense report within 10 working days after returning.
+
+IT AND ACCOUNT SUPPORT
+For account access, laptop setup, or security concerns, contact the IT help desk at helpdesk@northstar.example. The help desk is staffed Monday through Friday, 9:00 a.m. to 5:00 p.m. local office time, excluding public holidays. Mark an issue as urgent if it prevents work for multiple employees or may involve account compromise. For a lost device, notify the help desk and your manager as soon as possible so access can be disabled.
+
+QUESTIONS TO TRY
+Which days are the team's in-office collaboration days?
+How much can an employee claim for learning in one year?
+How early should someone request six consecutive working days off?
+When can a new employee claim home office equipment?
+How soon after returning should a travel expense report be submitted?

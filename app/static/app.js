@@ -1,0 +1,97 @@
+const $ = selector => document.querySelector(selector);
+const fileInput = $('#file-input');
+const dropzone = $('#dropzone');
+let toastTimer;
+
+function toast(message) {
+  const node = $('#toast'); node.textContent = message; node.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => node.classList.remove('show'), 2800);
+}
+function setChatMode() { $('#hero').hidden = true; $('#chat').hidden = false; }
+
+async function refreshDocuments() {
+  const response = await fetch('/api/documents');
+  const { documents = [] } = await response.json();
+  $('#doc-count').textContent = documents.length;
+  const list = $('#documents'); list.replaceChildren();
+  if (!documents.length) {
+    const empty = document.createElement('p'); empty.className = 'empty-docs';
+    empty.innerHTML = 'Documents you add<br>will appear here.'; list.append(empty); return;
+  }
+  for (const document of documents) {
+    const row = document.createElement('div'); row.className = 'doc';
+    const badge = document.createElement('span'); badge.className = 'doc-badge';
+    badge.textContent = document.name.split('.').pop().slice(0, 3).toUpperCase();
+    const name = document.createElement('span'); name.className = 'doc-name'; name.title = document.name; name.textContent = document.name;
+    const remove = document.createElement('button'); remove.className = 'delete-doc'; remove.type = 'button'; remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove ${document.name}`);
+    remove.addEventListener('click', async () => {
+      await fetch(`/api/documents/${encodeURIComponent(document.id)}`, { method: 'DELETE' });
+      await refreshDocuments(); toast('Document removed.');
+    });
+    row.append(badge, name, remove); list.append(row);
+  }
+}
+
+async function uploadFiles(files) {
+  for (const file of files) {
+    const body = new FormData(); body.append('file', file);
+    try {
+      const response = await fetch('/api/documents', { method: 'POST', body });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upload failed.');
+      toast(`${data.document.name} added · ${data.document.chunks} passages`);
+    } catch (error) { toast(`${file.name}: ${error.message}`); }
+  }
+  await refreshDocuments();
+}
+
+$('#browse').addEventListener('click', () => fileInput.click());
+$('#attach').addEventListener('click', () => fileInput.click());
+dropzone.addEventListener('click', event => { if (!event.target.closest('button')) fileInput.click(); });
+fileInput.addEventListener('change', () => { uploadFiles([...fileInput.files]); fileInput.value = ''; });
+for (const eventName of ['dragenter', 'dragover']) dropzone.addEventListener(eventName, event => { event.preventDefault(); dropzone.classList.add('drag'); });
+for (const eventName of ['dragleave', 'drop']) dropzone.addEventListener(eventName, event => { event.preventDefault(); dropzone.classList.remove('drag'); });
+dropzone.addEventListener('drop', event => uploadFiles([...event.dataTransfer.files]));
+
+function addMessage(role, text, sources = []) {
+  const row = document.createElement('div'); row.className = `message ${role}`;
+  if (role === 'assistant') { const avatar = document.createElement('span'); avatar.className = 'avatar'; avatar.textContent = '✳'; row.append(avatar); }
+  const bubble = document.createElement('div'); bubble.className = 'bubble'; bubble.textContent = text;
+  if (role === 'user') {
+    const avatar = document.createElement('span'); avatar.className = 'avatar'; avatar.textContent = 'B'; row.append(bubble, avatar);
+  } else {
+    row.append(bubble);
+    if (sources.length) {
+      const sourceList = document.createElement('div'); sourceList.className = 'source-list';
+      for (const source of sources) {
+        const card = document.createElement('article'); card.className = 'source-card';
+        const title = document.createElement('h3'); title.textContent = `[${source.number}] ${source.name} · passage ${source.passage}`;
+        const excerpt = document.createElement('p'); excerpt.textContent = source.text;
+        card.append(title, excerpt); sourceList.append(card);
+      }
+      bubble.append(sourceList);
+    }
+  }
+  $('#messages').append(row); row.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return row;
+}
+
+$('#question-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const input = $('#question'); const question = input.value.trim(); if (!question) return;
+  if (!Number($('#doc-count').textContent)) { toast('Add at least one document first.'); return; }
+  setChatMode(); addMessage('user', question); input.value = ''; $('#send').disabled = true;
+  const loading = addMessage('assistant', 'Searching your sources…'); loading.querySelector('.bubble').classList.add('typing');
+  try {
+    const response = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question }) });
+    const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'The request failed.');
+    loading.remove(); addMessage('assistant', data.answer, data.sources);
+  } catch (error) { loading.remove(); addMessage('assistant', error.message); }
+  finally { $('#send').disabled = false; }
+});
+
+document.querySelectorAll('[data-question]').forEach(button => button.addEventListener('click', () => { $('#question').value = button.dataset.question; $('#question').focus(); }));
+refreshDocuments().catch(() => toast('Could not connect to the server. Refresh after starting it.'));
+fetch('/api/status').then(response => response.json()).then(status => {
+  $('#mode-note').textContent = status.generation === 'openai' ? `Generated with ${status.model}. Answers include source excerpts.` : 'Extractive mode: answers use a cited sentence from your sources; no API key or credits needed.';
+}).catch(() => {});
