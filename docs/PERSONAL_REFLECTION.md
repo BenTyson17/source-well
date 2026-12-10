@@ -6,7 +6,7 @@ This first-person draft is based on the decisions and work recorded in this proj
 
 I chose hybrid lexical and semantic retrieval because this is a document question-answering project: keyword ranking is useful for exact policy wording, while embeddings give me a way to find passages when the question uses different wording. I combined the two rankings with reciprocal-rank fusion so the retrieval path stayed understandable.
 
-I kept embeddings local and left out a vector database because the assignment demo uses a small document collection in one process. That avoids adding a paid embedding call or another service to operate. The trade-off is that documents and vectors are temporary, disappear on restart, and cannot be shared across multiple app instances. For an AWS production version, I documented PostgreSQL with pgvector as a reasonable next step.
+I kept embeddings local and added ChromaDB's persistent local client as the vector store. That gives the demo durable vector search without adding a hosted database bill or requiring another cloud account. The trade-off is that the database lives on one machine, has no multi-user authentication or encryption at rest, and is not shared between app instances. For a larger AWS deployment, I documented managed PostgreSQL with pgvector as one possible next step.
 
 ## What I learned from evaluation
 
@@ -26,4 +26,5 @@ I also asked for an answer to be checked against the handbook after seeing a res
 
 ## What I would do with more time
 
-The first improvement I would make is reliable unsupported-question handling, followed by citation validation and a larger multi-document evaluation. The production risk I would tackle first is the current in-memory, unauthenticated session model: real users need durable, tenant-isolated storage and access control before they upload private documents.
+The first improvement I would make is reliable unsupported-question handling, followed by citation validation and a larger multi-document evaluation. The production risk I would tackle first is the current unauthenticated session model: real users need account-based authorization, encrypted and tenant-isolated storage, backups, and a vector store shared by multiple app instances before they upload private documents.
+
