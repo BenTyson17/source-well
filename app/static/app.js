@@ -34,7 +34,9 @@ async function refreshDocuments() {
 }
 
 async function uploadFiles(files) {
+  const note = $('#mode-note'); const previousNote = note.textContent;
   for (const file of files) {
+    note.textContent = `Reading and indexing ${file.name} locally…`;
     const body = new FormData(); body.append('file', file);
     try {
       const response = await fetch('/api/documents', { method: 'POST', body });
@@ -43,7 +45,7 @@ async function uploadFiles(files) {
       toast(`${data.document.name} added · ${data.document.chunks} passages`);
     } catch (error) { toast(`${file.name}: ${error.message}`); }
   }
-  await refreshDocuments();
+  await refreshDocuments(); note.textContent = previousNote;
 }
 
 $('#browse').addEventListener('click', () => fileInput.click());
@@ -57,20 +59,36 @@ dropzone.addEventListener('drop', event => uploadFiles([...event.dataTransfer.fi
 function addMessage(role, text, sources = []) {
   const row = document.createElement('div'); row.className = `message ${role}`;
   if (role === 'assistant') { const avatar = document.createElement('span'); avatar.className = 'avatar'; avatar.textContent = '✳'; row.append(avatar); }
-  const bubble = document.createElement('div'); bubble.className = 'bubble'; bubble.textContent = text;
+  const bubble = document.createElement('div'); bubble.className = 'bubble';
   if (role === 'user') {
+    bubble.textContent = text;
     const avatar = document.createElement('span'); avatar.className = 'avatar'; avatar.textContent = 'B'; row.append(bubble, avatar);
   } else {
+    const answer = document.createElement('span'); answer.className = 'answer-text';
+    const citationButtons = [];
+    const parts = text.split(/(\[\d+\])/g);
+    for (const part of parts) {
+      const match = part.match(/^\[(\d+)\]$/);
+      if (!match) { answer.append(document.createTextNode(part)); continue; }
+      const citation = document.createElement('button'); citation.type = 'button'; citation.className = 'citation-chip';
+      citation.textContent = part; citation.setAttribute('aria-label', `Show source ${match[1]}`);
+      citationButtons.push([citation, Number(match[1])]); answer.append(citation);
+    }
+    bubble.append(answer);
     row.append(bubble);
     if (sources.length) {
       const sourceList = document.createElement('div'); sourceList.className = 'source-list';
       for (const source of sources) {
-        const card = document.createElement('article'); card.className = 'source-card';
-        const title = document.createElement('h3'); title.textContent = `[${source.number}] ${source.name} · passage ${source.passage}`;
+        const card = document.createElement('details'); card.className = 'source-card'; card.id = `source-${source.number}`;
+        const title = document.createElement('summary'); title.textContent = `[${source.number}] ${source.name} · passage ${source.passage}`;
         const excerpt = document.createElement('p'); excerpt.textContent = source.text;
         card.append(title, excerpt); sourceList.append(card);
       }
       bubble.append(sourceList);
+      for (const [button, number] of citationButtons) button.addEventListener('click', () => {
+        const target = bubble.querySelector(`#source-${number}`);
+        if (target) { target.open = true; target.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      });
     }
   }
   $('#messages').append(row); row.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return row;
@@ -93,5 +111,5 @@ $('#question-form').addEventListener('submit', async event => {
 document.querySelectorAll('[data-question]').forEach(button => button.addEventListener('click', () => { $('#question').value = button.dataset.question; $('#question').focus(); }));
 refreshDocuments().catch(() => toast('Could not connect to the server. Refresh after starting it.'));
 fetch('/api/status').then(response => response.json()).then(status => {
-  $('#mode-note').textContent = status.generation === 'openai' ? `Generated with ${status.model}. Answers include source excerpts.` : 'Extractive mode: answers use a cited sentence from your sources; no API key or credits needed.';
+  $('#mode-note').textContent = status.generation === 'openai' ? `Hybrid search · generated with ${status.model} · citations open source passages.` : 'Hybrid search · cited extractive answers · no API key or credits needed. First upload downloads a small local embedding model.';
 }).catch(() => {});

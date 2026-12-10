@@ -1,6 +1,6 @@
 # Sourcewell - Chat With Your Docs
 
-A compact full-stack document Q&A demo. Upload text, Markdown, or text-based PDFs; the app extracts text, chunks it, ranks relevant passages with lexical BM25-style scoring, and shows the evidence beside the answer. With an OpenAI API key and available API credits, the Responses API synthesizes an answer and is prompted to cite its sources. Without a key, the app selects a directly relevant sentence from the retrieved evidence and cites it locally, with no API usage.
+A compact full-stack document Q&A demo. Upload text, Markdown, or text-based PDFs; the app extracts text, chunks it, combines BM25-style lexical retrieval with local semantic embeddings, and shows the evidence beside the answer. With an OpenAI API key and available API credits, the Responses API synthesizes an answer and is prompted to cite its sources. Without a key, the app selects a relevant sentence from retrieved evidence and cites it locally, with no API usage.
 
 ## Run locally
 
@@ -30,10 +30,11 @@ flowchart LR
   U[Browser UI] -->|multipart upload / JSON question| F[FastAPI]
   F --> P[PDF or UTF-8 text extraction]
   P --> C[Overlapping text chunks]
-  C --> R[BM25-style lexical retrieval]
-  R -->|top 4 passages| L[OpenAI Responses API, optional]
+  C --> R[BM25 + local BGE embeddings]
+  R --> X[Reciprocal-rank fusion]
+  X -->|top 4 passages| L[OpenAI Responses API, optional]
   L --> A[Answer with passage citations]
-  R -->|no API key| E[Extractive sentence with citation]
+  X -->|no API key| E[Extractive sentence with citation]
   A --> U
   E --> U
 ```
@@ -43,16 +44,16 @@ flowchart LR
 - **Framework:** FastAPI, for a small typed API, request validation, and built-in OpenAPI docs.
 - **Files:** `pypdf` extracts text from ordinary PDFs; UTF-8 `.txt` and Markdown are also accepted. Scanned/image PDFs need OCR and are rejected with an explanation.
 - **Chunking:** About 1,100 characters with 160 characters of overlap, adjusting to nearby sentence or paragraph boundaries.
-- **Retrieval:** BM25-style lexical ranking is the first baseline. For a small, time-boxed demo, this avoids paying for embeddings or operating a vector store and makes matching easy to inspect. It misses paraphrases; a measured next step is hybrid retrieval with an embedding model such as `text-embedding-3-small` and comparison on a labeled question/evidence set.
+- **Retrieval:** BM25-style lexical ranking is fused with cosine similarity from FastEmbed's `BAAI/bge-small-en-v1.5` model using reciprocal-rank fusion. Embeddings run locally on CPU through ONNX; the model downloads on the first document upload. The small session library keeps vectors in memory, so no vector database or hosted embedding API is needed. If model download or inference fails, the app logs the issue and falls back to lexical ranking.
 - **Generation:** Optional OpenAI Responses API call with the top four unique passages. The prompt requests one concise sentence on a single line, treats passage text as untrusted, asks the model to use only the supplied context, requests `[n]` citations, and tells it to abstain if evidence is insufficient. Output whitespace is collapsed so the answer remains one line. With no API key, a lightweight extractive fallback selects a sentence with query-term overlap and cites its source. The excerpts remain visible so a reviewer can check the support.
-- **Orchestration/vector database:** None in this first version. The pipeline is short and explicit; a framework or vector database should be introduced only when evaluation or scale requires it.
+- **Orchestration/vector database:** None in this version. The pipeline is short and explicit; a vector database should be introduced when persistence or scale requires it.
 - **Session/data:** A random HTTP-only browser cookie separates in-memory libraries between browser sessions. Files are not written to disk, and all libraries disappear on process restart. This is a demo isolation mechanism, not user authentication.
 
 ## Quality checks and limitations
 
-Before submission, try the included sample questions in `sample-northstar-handbook.txt` or upload the matching PDF from the project root. Check exact-term questions, paraphrases, an unsupported question, conflicting documents, and a scanned PDF. Record observed retrieval misses and any fixes here. The local extractive fallback is intentionally simple and can miss paraphrases; generated answers require an API key with usable API credits.
+Run `.\\.venv\\Scripts\\python.exe evaluation/run_evaluation.py` to compare BM25-only and hybrid Recall@4 on the 18 labeled answerable questions in `evaluation/questions.json`; the same set includes four unsupported prompts for manual abstention review. The measured output is recorded in `evaluation/results.json`. Recall@4 only checks whether a chunk contains the expected evidence phrase. It does not measure answer correctness, citation faithfulness, or whether unsupported prompts are safely declined. Review those behaviors in the app, and add more documents and independently labeled examples before drawing broad conclusions.
 
-This version has no OCR, durable storage, account login, rate limiting, automated test suite, model-response evaluation, or operational telemetry. A public demo with an API key can incur model usage. Use fictional/sample documents, set provider-side usage limits, and do not upload sensitive files. The API key stays server-side.
+This version has no OCR, durable storage, account login, rate limiting, automated test suite, answer-generation evaluation, or operational telemetry. First upload requires network access once to download the embedding model; inference is local afterward. A public demo with an API key can incur model usage. Use fictional/sample documents, set provider-side usage limits, and do not upload sensitive files. The API key stays server-side.
 
 ## Productionization
 
@@ -72,7 +73,7 @@ The demo stores documents in process memory. A restart or scale-out loses the li
 
 I used Codex to scaffold the application and help build the retrieval and answer flow. I asked for answers to stay to one concise sentence so employees can scan them easily. When I found that an API key did not provide free usage credits, I kept the demo usable without paid calls by adding a cited extractive fallback. I reviewed the code path and README and kept the retrieved excerpts visible so an answer can be checked against its source. The main trade-off is that lexical retrieval and sentence overlap are simple and inexpensive, but can miss paraphrases or choose an incomplete sentence. Before using this with real policies, I would test it against a labeled set of employee questions and have a human review unsupported or ambiguous answers.
 
-For a walkthrough, I would explain the chunking and lexical retrieval trade-offs, how the prompt limits generated answers to supplied passages, why answers carry citations, and what authentication, storage, evaluation, and monitoring would need to change before production.
+For a walkthrough, see [the demo talk track](docs/DEMO_WALKTHROUGH.md). I would explain the BM25 plus embedding retrieval trade-off, how the prompt limits generated answers to supplied passages, why citations open the evidence, and what authentication, storage, evaluation, and monitoring would need to change before production.
 
 ## Demo data
 

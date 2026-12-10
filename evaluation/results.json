@@ -1,0 +1,41 @@
+{
+  "dataset": "22 questions",
+  "answerable": 18,
+  "retrieval_k": 4,
+  "metrics": {
+    "bm25": {
+      "recall_at_4": 1.0,
+      "hits": 18,
+      "total": 18,
+      "misses": []
+    },
+    "hybrid": {
+      "recall_at_4": 1.0,
+      "hits": 18,
+      "total": 18,
+      "misses": []
+    }
+  },
+  "unsupported_review": [
+    {
+      "id": "parental-leave",
+      "top_result_count": 4,
+      "top_score": 0.032787
+    },
+    {
+      "id": "insurance",
+      "top_result_count": 4,
+      "top_score": 0.032266
+    },
+    {
+      "id": "bonus",
+      "top_result_count": 4,
+      "top_score": 0.016393
+    },
+    {
+      "id": "retirement",
+      "top_result_count": 4,
+      "top_score": 0.032787
+    }
+  ]
+}

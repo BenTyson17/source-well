@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import math
 import os
 import re
 import secrets
+from functools import lru_cache
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -23,7 +25,10 @@ MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 CHUNK_SIZE = 1100
 CHUNK_OVERLAP = 160
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-astra")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
 IS_PRODUCTION = os.getenv("ENVIRONMENT", "development") == "production"
+logger = logging.getLogger(__name__)
+embedding_state = "not_loaded"
 
 app = FastAPI(title="Sourcewell", version="1.0.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
@@ -93,10 +98,40 @@ def extract_text(filename: str, content: bytes) -> str:
     raise HTTPException(status_code=400, detail="Upload a PDF, TXT, or Markdown file.")
 
 
-def retrieve(question: str, library: list[dict[str, Any]]) -> list[dict[str, Any]]:
+@lru_cache(maxsize=1)
+def get_embedding_model() -> Any:
+    from fastembed import TextEmbedding
+
+    return TextEmbedding(model_name=EMBEDDING_MODEL)
+
+
+def embed_texts(texts: list[str]) -> list[list[float]]:
+    return [vector.tolist() for vector in get_embedding_model().embed(texts)]
+
+
+def build_chunks(text: str, filename: str, with_embeddings: bool = True) -> list[dict[str, Any]]:
+    global embedding_state
+    chunks = [
+        {"number": i + 1, "text": chunk, "terms": tokenize(chunk), "name": filename}
+        for i, chunk in enumerate(chunk_text(text))
+    ]
+    if with_embeddings and chunks:
+        try:
+            vectors = embed_texts([f"passage: {chunk['text']}" for chunk in chunks])
+            for chunk, vector in zip(chunks, vectors):
+                chunk["embedding"] = vector
+            embedding_state = "ready"
+        except Exception as exc:
+            embedding_state = "unavailable"
+            logger.warning("Local embeddings unavailable; using lexical retrieval: %s", type(exc).__name__)
+    return chunks
+
+
+def retrieve(question: str, library: list[dict[str, Any]], *, use_semantic: bool = True) -> list[dict[str, Any]]:
+    global embedding_state
     query_terms = list(dict.fromkeys(tokenize(question)))
     chunks = [chunk for document in library for chunk in document["chunks"]]
-    if not query_terms or not chunks:
+    if not chunks:
         return []
     # Example questions embedded in a handbook should not outrank the policy
     # sentence that answers them. Keep the original text for citations, but
@@ -109,8 +144,8 @@ def retrieve(question: str, library: list[dict[str, Any]]) -> list[dict[str, Any
     token_lists = [tokenize(text) for text in scoring_text]
     average_length = sum(map(len, token_lists)) / max(len(token_lists), 1)
     document_frequency = {term: sum(term in terms for terms in token_lists) for term in query_terms}
-    ranked: list[dict[str, Any]] = []
-    for chunk, terms, text_for_score in zip(chunks, token_lists, scoring_text):
+    bm25_scores: dict[int, float] = {}
+    for index, (chunk, terms, text_for_score) in enumerate(zip(chunks, token_lists, scoring_text)):
         counts = Counter(terms)
         score = 0.0
         for term in query_terms:
@@ -123,16 +158,48 @@ def retrieve(question: str, library: list[dict[str, Any]]) -> list[dict[str, Any
         if len(question) > 3 and question.casefold().strip() in text_for_score.casefold():
             score *= 1.4
         if score > 0:
-            ranked.append({**chunk, "score": score})
-    ranked.sort(key=lambda item: item["score"], reverse=True)
+            bm25_scores[index] = score
+
+    semantic_scores: dict[int, float] = {}
+    embedded = [index for index, chunk in enumerate(chunks) if chunk.get("embedding")]
+    if use_semantic and embedded:
+        try:
+            query_vector = embed_texts([f"query: {question}"])[0]
+            query_norm = math.sqrt(sum(value * value for value in query_vector)) or 1.0
+            for index in embedded:
+                vector = chunks[index]["embedding"]
+                vector_norm = math.sqrt(sum(value * value for value in vector)) or 1.0
+                semantic_scores[index] = sum(a * b for a, b in zip(query_vector, vector)) / (query_norm * vector_norm)
+            embedding_state = "ready"
+        except Exception as exc:
+            embedding_state = "unavailable"
+            logger.warning("Semantic query failed; using lexical retrieval: %s", type(exc).__name__)
+
+    bm25_order = sorted(bm25_scores, key=bm25_scores.get, reverse=True)
+    semantic_order = sorted(semantic_scores, key=semantic_scores.get, reverse=True)
+    fused: dict[int, float] = {}
+    reciprocal_rank_constant = 60
+    for order in (bm25_order, semantic_order):
+        for rank, index in enumerate(order, start=1):
+            fused[index] = fused.get(index, 0.0) + 1 / (reciprocal_rank_constant + rank)
+    if not semantic_order:
+        fused = {index: score for index, score in bm25_scores.items()}
+
+    ranked_indices = sorted(fused, key=fused.get, reverse=True)
     unique: list[dict[str, Any]] = []
     seen_text: set[str] = set()
-    for item in ranked:
-        normalized = re.sub(r"\s+", " ", item["text"]).strip().casefold()
+    for index in ranked_indices:
+        chunk = chunks[index]
+        normalized = re.sub(r"\s+", " ", chunk["text"]).strip().casefold()
         if normalized in seen_text:
             continue
         seen_text.add(normalized)
-        unique.append(item)
+        unique.append({
+            **chunk,
+            "score": fused[index],
+            "bm25_score": bm25_scores.get(index, 0.0),
+            "semantic_score": semantic_scores.get(index),
+        })
         if len(unique) == 4:
             break
     return unique
@@ -183,7 +250,13 @@ async def health() -> dict[str, str]:
 @app.get("/api/status")
 async def status() -> dict[str, str | None]:
     key_set = bool(os.getenv("OPENAI_API_KEY"))
-    return {"generation": "openai" if key_set else "extractive", "model": OPENAI_MODEL if key_set else None}
+    return {
+        "generation": "openai" if key_set else "extractive",
+        "model": OPENAI_MODEL if key_set else None,
+        "retrieval": "hybrid",
+        "embedding_model": EMBEDDING_MODEL,
+        "embedding_state": embedding_state,
+    }
 
 
 @app.get("/api/documents")
@@ -204,9 +277,9 @@ async def upload_document(request: Request, response: Response, file: UploadFile
     text = extract_text(filename, content)
     if not text.strip():
         raise HTTPException(status_code=400, detail="The file is empty.")
-    chunks = chunk_text(text)
+    chunks = await asyncio.to_thread(build_chunks, text, filename)
     document = {"id": secrets.token_urlsafe(10), "name": filename[:180], "text": text,
-                "chunks": [{"number": i + 1, "text": chunk, "terms": tokenize(chunk), "name": filename} for i, chunk in enumerate(chunks)]}
+                "chunks": chunks}
     libraries[session_id].append(document)
     return {"document": {"id": document["id"], "name": document["name"], "chunks": len(chunks), "characters": len(text)}}
 
@@ -224,7 +297,7 @@ async def delete_document(document_id: str, request: Request, response: Response
 @app.post("/api/chat")
 async def chat(body: QuestionRequest, request: Request, response: Response) -> dict[str, Any]:
     session_id = get_session_id(request, response)
-    matches = retrieve(body.question.strip(), libraries[session_id])
+    matches = await asyncio.to_thread(retrieve, body.question.strip(), libraries[session_id])
     if not matches:
         return {"answer": "I could not find a relevant passage in your documents. Try different wording or upload a document about this topic.", "sources": [], "mode": "abstained"}
     sources = [{"number": i + 1, "name": item["name"], "passage": item["number"], "text": item["text"]} for i, item in enumerate(matches)]
