@@ -48,6 +48,7 @@ flowchart LR
 - **Generation:** Optional OpenAI Responses API call with the top four unique passages. The prompt requests one concise sentence on a single line, treats passage text as untrusted, asks the model to use only the supplied context, requests `[n]` citations, and tells it to abstain if evidence is insufficient. Output whitespace is collapsed so the answer remains one line. With no API key, a lightweight extractive fallback selects a sentence with query-term overlap and cites its source. The excerpts remain visible so a reviewer can check the support.
 - **Orchestration/vector database:** None in this version. The pipeline is short and explicit; a vector database should be introduced when persistence or scale requires it.
 - **Session/data:** A random HTTP-only browser cookie separates in-memory libraries between browser sessions. Files are not written to disk, and all libraries disappear on process restart. This is a demo isolation mechanism, not user authentication.
+- **Conversation history:** Up to 20 question-and-answer turns are retained per browser session while the server runs, restored after a page refresh, and available to resolve short follow-up questions. Use **Clear history** to remove the current session's conversation. History is in memory and clears on server restart.
 
 ## Quality checks and limitations
 

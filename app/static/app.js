@@ -9,6 +9,18 @@ function toast(message) {
 }
 function setChatMode() { $('#hero').hidden = true; $('#chat').hidden = false; }
 
+async function restoreChatHistory() {
+  const response = await fetch('/api/chat/history');
+  if (!response.ok) throw new Error('Could not load chat history.');
+  const { turns = [] } = await response.json();
+  if (!turns.length) return;
+  setChatMode();
+  for (const turn of turns) {
+    addMessage('user', turn.question);
+    addMessage('assistant', turn.answer, turn.sources || []);
+  }
+}
+
 async function refreshDocuments() {
   const response = await fetch('/api/documents');
   const { documents = [] } = await response.json();
@@ -108,8 +120,17 @@ $('#question-form').addEventListener('submit', async event => {
   finally { $('#send').disabled = false; }
 });
 
+$('#clear-history').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/chat/history', { method: 'DELETE' });
+    if (!response.ok) throw new Error('Could not clear the conversation.');
+    $('#messages').replaceChildren(); $('#chat').hidden = true; $('#hero').hidden = false;
+    toast('Conversation cleared.');
+  } catch (error) { toast(error.message); }
+});
+
 document.querySelectorAll('[data-question]').forEach(button => button.addEventListener('click', () => { $('#question').value = button.dataset.question; $('#question').focus(); }));
-refreshDocuments().catch(() => toast('Could not connect to the server. Refresh after starting it.'));
+refreshDocuments().then(restoreChatHistory).catch(() => toast('Could not connect to the server. Refresh after starting it.'));
 fetch('/api/status').then(response => response.json()).then(status => {
   $('#mode-note').textContent = status.generation === 'openai' ? `Hybrid search · generated with ${status.model} · citations open source passages.` : 'Hybrid search · cited extractive answers · no API key or credits needed. First upload downloads a small local embedding model.';
 }).catch(() => {});
