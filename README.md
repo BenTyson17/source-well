@@ -89,7 +89,7 @@ This version has no OCR, account login, rate limiting, automated test suite, ans
 
 Before a real deployment: implement real authentication and authorization, signed/rotating session cookies, per-user storage and deletion, malware and file-content checks, rate limits, and request-size/page limits. Back up the local Chroma data or migrate it to a managed, shared vector store; move originals to private object storage and add a background ingestion queue for larger libraries. Add a curated retrieval/answer evaluation set, citation validation, structured logs, latency/error/cost metrics, backups, secret rotation, and deployment CI. OCR, multi-instance scaling, and data-retention controls should follow actual user needs.
 
-For a concrete hyperscaler design, see [AWS deployment plan](docs/AWS_DEPLOYMENT.md). This is a design proposal; the app has not been deployed to AWS.
+For the assignment demo, Sourcewell was deployed temporarily to a single Amazon Linux 2023 EC2 instance using Docker. The repository was cloned manually on the instance, the image was built there, and a named Docker volume persisted ChromaDB data on that instance. The security group allowed TCP port 8000 from the demo operator’s IP, and the app was served over HTTP on the instance’s public IPv4 address. This was a small, single-instance demonstration, not a production deployment; it had no TLS/domain, user authentication, managed database, or automated GitHub-to-AWS deployment. See [AWS deployment notes and reproduction steps](docs/AWS_DEPLOYMENT.md).
 
 ## Optional hosted demo (Render)
 
