@@ -1,6 +1,39 @@
 # AWS production and scaling plan
 
-This is a target architecture for a production version of Sourcewell. The current app uses a local persistent ChromaDB collection for document vectors; it has not been deployed to AWS. The proposed AWS version migrates those vectors and document metadata into shared RDS PostgreSQL with pgvector. Service sizes and costs should be selected only after measuring expected traffic, document sizes, retention requirements, and model usage.
+Sourcewell was deployed for a temporary assignment demo to a single Amazon Linux 2023 EC2 instance. The app ran in Docker, with local ChromaDB data stored in a named Docker volume on that instance. The deployment used HTTP on port 8000 and a security-group rule limited to the demo operator’s IP. It was a demonstration, not a production setup. The production architecture below is a proposal; the app does not currently use these managed AWS services.
+
+## Reproduce the temporary EC2 demo
+
+1. Launch an Amazon Linux 2023 EC2 instance and allow SSH (TCP 22) only from your IP in its security group. Connect using the matching key pair.
+2. Install Docker and Git, then clone the public repository and build the image:
+
+```bash
+sudo dnf update -y
+sudo dnf install -y git docker
+sudo systemctl enable --now docker
+git clone https://github.com/BenTyson17/source-well.git
+cd source-well
+sudo docker volume create sourcewell-chroma
+sudo docker build -t sourcewell .
+```
+
+3. Start the container with persistent Chroma storage:
+
+```bash
+sudo docker run -d --name sourcewell --restart unless-stopped \\
+  -p 8000:8000 \\
+  --mount source=sourcewell-chroma,target=/app/data/chroma \\
+  sourcewell
+sudo docker ps
+```
+
+4. In the security group attached to that instance, add inbound **Custom TCP**, port `8000`, source **My IP**. Open `http://<EC2-public-IPv4>:8000` in a browser. The address changes if the instance receives a new public IPv4 address.
+
+This demo command does not pass an OpenAI API key, so it uses the local extractive answer path. To use generated answers, configure `OPENAI_API_KEY` as a secret on the host and pass it to the container securely; never commit a real key. The named volume persists across container replacement on that instance, but it is not a backup and is not shared across instances. This deployment has no HTTPS, custom domain, authentication, automated deployment pipeline, or production monitoring. Restrict inbound access and terminate the temporary instance when finished; review and remove any leftover EBS volumes or other billable resources.
+
+## Proposed production architecture
+
+For a production version, the app would migrate local ChromaDB vectors and document metadata into shared RDS PostgreSQL with pgvector. Service sizes and costs should be selected only after measuring expected traffic, document sizes, retention requirements, and model usage.
 
 ## Proposed architecture
 
