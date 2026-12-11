@@ -89,7 +89,7 @@ flowchart LR
 - **Context:** Text is chunked at about 1,100 characters with 160 characters of overlap. The ranker returns at most four passages. The prompt includes those passages, the current question, and up to six recent dialogue turns; only the previous question is added to retrieval when a follow-up appears short or referential. Session history is capped at 20 turns.
 - **Prompt rules:** The generated-answer prompt requests one concise sentence, asks the model to use document passages for factual claims, asks for [n] citations, and treats both source text and conversation history as untrusted input. A post-generation check rejects missing or out-of-range citation markers. The check does not establish semantic faithfulness. The extractive fallback also filters out question-like lines copied from a handbook.
 - **Implemented input and UI protections:** Uploads are limited to PDF/TXT/Markdown, 8 MB, and 200 PDF pages; scanned PDFs that lack extractable text are rejected. The API validates question length. The browser inserts answer and document text with DOM text nodes or textContent, not HTML interpolation. Session cookies are HTTP-only and SameSite strict.
-- **Limits:** The prompt is not a security boundary. Citation validation checks marker IDs only; there is no semantic citation verifier, calibrated confidence threshold, robust unsupported-question abstention, authentication, or rate limiting. Chroma data and SQLite history persist locally but are not encrypted or shared across instances; there is no user account system. The included evaluation found unsupported prompts still retrieved passages; see evaluation/results.json. Do not treat this demo as an authority for real workplace policy.
+- **Limits:** The prompt is not a security boundary. OpenAI citation validation checks marker IDs only; there is no semantic entailment verifier, authentication, or rate limiting. Chroma data and SQLite history persist locally but are not encrypted or shared across instances; there is no user account system. While no-key extractive mode now abstains on unsupported prompts in the sample sets, retrieval itself can still return loosely related passages (see `evaluation/results.json`). Do not treat this demo as an authority for real workplace policy.
 - **Measured retrieval & extractive QA quality:** On the Northstar 22-question set (18 answerable, 4 unsupported), both BM25-only and hybrid retrieval achieved **18/18 Recall@4**. On the end-to-end no-key extractive QA evaluation (`evaluation/run_evaluation.py`), Northstar PDF scored **18/18** answerable and **4/4** unsupported abstention, and Lakeside PDF scored **12/12** answerable and **4/4** unsupported abstention; see `evaluation/results.json`. Do not treat this demo as an authority for real workplace policy.
 - **Observability:** Implemented logs report embedding failures and lexical fallback. The app has a health endpoint, but no structured request logs, traces, latency/error/cost metrics, dashboards, or alerts. Those belong in a production deployment.
 
@@ -108,7 +108,7 @@ Run the automated `pytest` test suite (API validation, upload limits, session is
 
 Run `.\.venv\Scripts\python.exe evaluation/run_evaluation.py` to compare BM25-only and hybrid Recall@4 on `evaluation/questions.json` and evaluate no-key extractive QA and abstention on both sample PDFs. The measured output is recorded in `evaluation/results.json`. Recall@4 only checks whether a chunk contains the expected evidence phrase; OpenAI semantic citation faithfulness still requires human review or an entailment check.
 
-This version has no OCR, account login, rate limiting, automated test suite, answer-generation evaluation, or operational telemetry. Chroma chunks/vectors and up to 20 conversation turns per session persist on local disk; the data is unencrypted and tied to one instance. First upload requires network access once to download the embedding model; inference is local afterward. A public demo with an API key can incur model usage. Use fictional/sample documents, set provider-side usage limits, and do not upload sensitive files. The API key stays server-side.
+This version has no OCR, account login, rate limiting, semantic entailment verification for OpenAI answers, or operational telemetry. Chroma chunks/vectors and up to 20 conversation turns per session persist on local disk; the data is unencrypted and tied to one instance. First upload requires network access once to download the embedding model; inference is local afterward. A public demo with an API key can incur model usage. Use fictional/sample documents, set provider-side usage limits, and do not upload sensitive files. The API key stays server-side.
 
 ## Productionization
 
@@ -120,7 +120,7 @@ For the assignment demo, Sourcewell was deployed temporarily to a single Amazon 
 
 1. Push this folder as the root of a GitHub repository.
 2. Create a Render **Web Service** connected to that repo.
-3. Set build command to `pip install -r requirements-lock.txt`.
+3. Set build command to `pip install -r requirements-lock.txt` (or `cd frontend && npm ci && npm run build && cd .. && pip install -r requirements-lock.txt` if rebuilding the UI).
 4. Set start command to `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
 5. Add `ENVIRONMENT=production`, `OPENAI_API_KEY`, and optionally `OPENAI_MODEL` in Render's environment settings, then deploy.
 
@@ -132,7 +132,7 @@ AI coding tools were used to accelerate scaffolding, UI migration to React + Vit
 
 ## Potential next steps with more time
 
-The highest-value engineering follow-ups are improving unsupported-question handling, semantically validating that each citation supports its answer, and expanding the evaluation set across multiple documents with human review. Automated API/UI tests, durable per-user storage, real authentication, and operational metrics should come before scaling or using real policy documents. Choose which improvement you would prioritize in your personal reflection.
+The highest-value engineering follow-ups are semantically validating that each citation entails its answer, expanding the evaluation set across multiple documents with human review, and adding durable per-user storage, real authentication, rate limiting, CI checks, and operational metrics before scaling or using real policy documents. See [the personal reflection](docs/PERSONAL_REFLECTION.md) for which improvements are prioritized first.
 
 For a walkthrough, see [the demo talk track](docs/DEMO_WALKTHROUGH.md). It covers the BM25 plus embedding retrieval trade-off, evidence citations, the no-key fallback, and production gaps.
 
