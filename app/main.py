@@ -3,11 +3,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import math
 import os
 import re
 import secrets
+import sqlite3
+from contextlib import contextmanager
+from collections.abc import Iterator
 from functools import lru_cache
 from collections import Counter
 from pathlib import Path
@@ -29,11 +33,13 @@ MAX_HISTORY_TURNS = 20
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-astra")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
 CHROMA_PATH = Path(os.getenv("CHROMA_PATH", str(APP_DIRECTORY.parent / "data" / "chroma")))
+CHAT_HISTORY_PATH = Path(os.getenv("CHAT_HISTORY_PATH", str(CHROMA_PATH / "chat_history.sqlite3")))
 CHROMA_COLLECTION = "sourcewell_chunks"
 IS_PRODUCTION = os.getenv("ENVIRONMENT", "development") == "production"
 logger = logging.getLogger(__name__)
 embedding_state = "not_loaded"
 vector_store_state = "not_initialized"
+history_store_state = "not_initialized"
 
 app = FastAPI(title="Sourcewell", version="1.0.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
@@ -42,8 +48,81 @@ app.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
 libraries: dict[str, list[dict[str, Any]]] = {}
 loaded_sessions: set[str] = set()
 conversations: dict[str, list[dict[str, Any]]] = {}
+loaded_histories: set[str] = set()
 FOLLOW_UP_PATTERN = re.compile(r"\b(?:it|that|those|them|there|they|also|instead|what about|how about|and|same|more|less|what if)\b", re.IGNORECASE)
 STOP_WORDS = set("a an and are as at be been but by for from had has have he her his how i in is it its of on or our she that the their them there these they this to was we were what when where which who will with you your can could would should about into than then".split())
+
+
+@contextmanager
+def history_connection() -> Iterator[sqlite3.Connection]:
+    """Open the local SQLite history store and ensure its small schema exists."""
+    CHAT_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(str(CHAT_HISTORY_PATH), timeout=10)
+    try:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_history (
+                session_key TEXT PRIMARY KEY,
+                turns_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def load_chat_history(session_id: str) -> list[dict[str, Any]]:
+    global history_store_state
+    with history_connection() as connection:
+        row = connection.execute(
+            "SELECT turns_json FROM chat_history WHERE session_key = ?",
+            (session_key(session_id),),
+        ).fetchone()
+    history_store_state = "ready"
+    if not row:
+        return []
+    try:
+        turns = json.loads(row[0])
+    except (TypeError, json.JSONDecodeError):
+        logger.warning("Ignoring malformed saved chat history for one session.")
+        return []
+    return turns[-MAX_HISTORY_TURNS:] if isinstance(turns, list) else []
+
+
+def persist_chat_history(session_id: str) -> None:
+    global history_store_state
+    with history_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO chat_history (session_key, turns_json, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(session_key) DO UPDATE SET
+                turns_json = excluded.turns_json,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (session_key(session_id), json.dumps(conversations[session_id], ensure_ascii=False)),
+        )
+        # Session cookies expire after 30 days; discard older abandoned histories.
+        connection.execute(
+            "DELETE FROM chat_history WHERE updated_at < datetime('now', '-30 days')"
+        )
+    history_store_state = "ready"
+
+
+def delete_persisted_chat_history(session_id: str) -> None:
+    global history_store_state
+    with history_connection() as connection:
+        connection.execute(
+            "DELETE FROM chat_history WHERE session_key = ?",
+            (session_key(session_id),),
+        )
+    history_store_state = "ready"
 
 
 def get_session_id(request: Request, response: Response) -> str:
@@ -53,6 +132,14 @@ def get_session_id(request: Request, response: Response) -> str:
         response.set_cookie("sourcewell_session", session_id, httponly=True, secure=IS_PRODUCTION, samesite="strict", max_age=30 * 86400)
     libraries.setdefault(session_id, [])
     conversations.setdefault(session_id, [])
+    if session_id not in loaded_histories:
+        try:
+            conversations[session_id] = load_chat_history(session_id)
+            loaded_histories.add(session_id)
+        except Exception as exc:
+            global history_store_state
+            history_store_state = "unavailable"
+            logger.warning("Could not load saved chat history: %s", type(exc).__name__)
     return session_id
 
 
@@ -378,6 +465,13 @@ def contextualize_follow_up(question: str, history: list[dict[str, Any]]) -> str
     return question
 
 
+def validate_generated_citations(answer: str, sources: list[dict[str, Any]]) -> bool:
+    """Require at least one citation marker and reject markers outside returned sources."""
+    cited = [int(value) for value in re.findall(r"\[(\d+)\]", answer)]
+    allowed = {int(source["number"]) for source in sources}
+    return bool(cited) and set(cited).issubset(allowed)
+
+
 def save_chat_turn(
     session_id: str,
     question: str,
@@ -389,6 +483,12 @@ def save_chat_turn(
     history = conversations[session_id]
     history.append(turn)
     del history[:-MAX_HISTORY_TURNS]
+    try:
+        persist_chat_history(session_id)
+    except Exception as exc:
+        global history_store_state
+        history_store_state = "unavailable"
+        logger.warning("Could not persist chat history: %s", type(exc).__name__)
     return turn
 
 
@@ -413,6 +513,8 @@ async def status() -> dict[str, str | None]:
         "embedding_state": embedding_state,
         "vector_store": "chroma",
         "vector_store_state": vector_store_state,
+        "history_store": "sqlite",
+        "history_store_state": history_store_state,
     }
 
 
@@ -436,7 +538,12 @@ async def get_chat_history(request: Request, response: Response) -> dict[str, An
 @app.delete("/api/chat/history")
 async def clear_chat_history(request: Request, response: Response) -> dict[str, bool]:
     session_id = get_session_id(request, response)
+    try:
+        await asyncio.to_thread(delete_persisted_chat_history, session_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not clear saved chat history.") from exc
     conversations[session_id].clear()
+    loaded_histories.add(session_id)
     return {"ok": True}
 
 
@@ -523,5 +630,9 @@ async def chat(body: QuestionRequest, request: Request, response: Response) -> d
     except Exception as exc:
         raise HTTPException(status_code=502, detail="The model request failed. Check the server API key and model setting.") from exc
     answer = re.sub(r"\s+", " ", result.output_text or "The model did not return text.").strip()
+    if not validate_generated_citations(answer, sources):
+        logger.warning("Rejected a generated answer with missing or unknown citation markers.")
+        answer = "I could not verify the answer citations. Please review the source passages below."
+        return save_chat_turn(session_id, question, answer, sources, "citation_check_failed")
     return save_chat_turn(session_id, question, answer, sources, "generated")
 
