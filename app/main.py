@@ -144,8 +144,32 @@ def get_session_id(request: Request, response: Response) -> str:
     return session_id
 
 
+TOKEN_ALIASES = {
+    "centre": "center",
+    "centres": "center",
+    "centers": "center",
+    "closed": "close",
+    "closes": "close",
+    "closing": "close",
+}
+
+
+def normalize_token(word: str) -> str:
+    normalized = TOKEN_ALIASES.get(word, word)
+    if normalized.endswith("ies") and len(normalized) > 4:
+        normalized = normalized[:-3] + "y"
+    elif normalized.endswith("s") and len(normalized) > 4 and not normalized.endswith("ss"):
+        normalized = normalized[:-1]
+    return normalized
+
+
 def tokenize(text: str) -> list[str]:
-    return [word for word in re.findall(r"[^\W_]+", text.casefold(), flags=re.UNICODE) if len(word) > 1 and word not in STOP_WORDS]
+    words = re.findall(r"[^\W_]+", text.casefold(), flags=re.UNICODE)
+    return [
+        normalize_token(word)
+        for word in words
+        if len(word) > 1 and word not in STOP_WORDS
+    ]
 
 
 def chunk_text(text: str) -> list[str]:
@@ -425,6 +449,8 @@ def extractive_answer(
 ) -> str:
     query_terms = set(tokenize(question))
     context_terms = set(tokenize(context_question)) - query_terms
+    effective_terms = query_terms | context_terms
+    minimum_overlap = 1 if len(effective_terms) <= 2 else 2
     candidates: list[tuple[float, str, int]] = []
     for source in sources:
         sentences = re.split(r"(?<=[.!?])\s+|[\r\n]+", source["text"])
@@ -437,16 +463,17 @@ def extractive_answer(
                 sentence,
                 re.IGNORECASE,
             )
-            if "?" in sentence or question_start:
+            if "?" in sentence or question_start or len(sentence) < 25:
                 continue
             terms = set(tokenize(sentence))
-            overlap = query_terms & terms
-            context_overlap = context_terms & terms
-            if len(sentence) < 25 or not overlap and not context_overlap:
+            overlap = effective_terms & terms
+            if len(overlap) < minimum_overlap:
                 continue
-            denominator = math.sqrt(max(len(query_terms), 1) * max(len(terms), 1))
-            context_denominator = math.sqrt(max(len(context_terms), 1) * max(len(terms), 1))
-            score = len(overlap) / denominator + 0.2 * len(context_overlap) / context_denominator
+            coverage = len(overlap) / max(len(effective_terms), 1)
+            precision = len(overlap) / max(len(terms), 1)
+            context_overlap = context_terms & terms
+            context_boost = 0.05 * len(context_overlap) / max(len(context_terms), 1)
+            score = 0.8 * coverage + 0.2 * precision + context_boost
             candidates.append((score, sentence, source["number"]))
     if not candidates:
         return "I found related passages, but couldn't extract a direct answer. Review the source excerpts below."
