@@ -123,7 +123,7 @@ Two fictional sample collections are available: `sample-northstar-handbook.pdf` 
 
 ![Sourcewell answer with citation](screenshots/answer.png)
 
-The screenshots show the upload screen and an answer with supporting citation. A short demo video is optional.
+The screenshots show the upload screen and an answer with supporting citation. Watch the [Sourcewell demo video](<source-well-demo video.mp4>) in the repository.
 
 `requirements-lock.txt` pins the app packages and the ChromaDB package. Pip resolves ChromaDB's transitive dependencies during installation; regenerate the lock after changing the Python version or dependency set.
 
