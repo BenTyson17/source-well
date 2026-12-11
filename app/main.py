@@ -126,6 +126,7 @@ def delete_persisted_chat_history(session_id: str) -> None:
 
 
 def get_session_id(request: Request, response: Response) -> str:
+    global history_store_state
     session_id = request.cookies.get("sourcewell_session")
     if not session_id or len(session_id) > 100:
         session_id = secrets.token_urlsafe(32)
@@ -137,7 +138,6 @@ def get_session_id(request: Request, response: Response) -> str:
             conversations[session_id] = load_chat_history(session_id)
             loaded_histories.add(session_id)
         except Exception as exc:
-            global history_store_state
             history_store_state = "unavailable"
             loaded_histories.add(session_id)
             logger.warning("Could not load saved chat history: %s", type(exc).__name__)
@@ -480,6 +480,7 @@ async def save_chat_turn(
     sources: list[dict[str, Any]],
     mode: str,
 ) -> dict[str, Any]:
+    global history_store_state
     turn = {"question": question, "answer": answer, "sources": sources, "mode": mode}
     history = conversations[session_id]
     history.append(turn)
@@ -487,7 +488,6 @@ async def save_chat_turn(
     try:
         await asyncio.to_thread(persist_chat_history, session_id)
     except Exception as exc:
-        global history_store_state
         history_store_state = "unavailable"
         logger.warning("Could not persist chat history: %s", type(exc).__name__)
     return turn
@@ -543,6 +543,7 @@ async def clear_chat_history(request: Request, response: Response) -> dict[str, 
     try:
         await asyncio.to_thread(delete_persisted_chat_history, session_id)
     except Exception as exc:
+        history_store_state = "unavailable"
         raise HTTPException(status_code=503, detail="Could not clear saved chat history.") from exc
     conversations[session_id].clear()
     loaded_histories.add(session_id)
