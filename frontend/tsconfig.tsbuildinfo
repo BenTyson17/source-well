@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/api/client.ts","./src/components/chatwindow.tsx","./src/components/composer.tsx","./src/components/documentlist.tsx","./src/components/dropzone.tsx","./src/components/message.tsx","./src/components/sidebar.tsx","./src/components/sourcecard.tsx","./src/components/toast.tsx"],"version":"5.9.3"}

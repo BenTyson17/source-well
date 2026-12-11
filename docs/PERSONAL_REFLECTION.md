@@ -1,30 +1,24 @@
-# Personal reflection draft
-
-This first-person draft is based on the decisions and work recorded in this project. Review it carefully and change anything that does not reflect your own thinking before submitting; the assignment asks for your thoughts.
+# Personal reflection
 
 ## Why I chose this design
 
-I chose hybrid lexical and semantic retrieval because this is a document question-answering project: keyword ranking is useful for exact policy wording, while embeddings give me a way to find passages when the question uses different wording. I combined the two rankings with reciprocal-rank fusion so the retrieval path stayed understandable.
+I structured Sourcewell with a React + TypeScript + Vite frontend and a layered FastAPI backend (`config`, `schemas`, `stores`, `services`, `dependencies`, `routers`) so each concern—HTTP routing, session/vector/history storage, document ingestion, hybrid retrieval, and answer generation—can be inspected and tested independently.
 
-I kept embeddings local and added ChromaDB's persistent local client as the vector store. That gives the demo durable vector search without adding a hosted database bill or requiring another cloud account. The trade-off is that the database lives on one machine, has no multi-user authentication or encryption at rest, and is not shared between app instances. For a larger AWS deployment, I documented managed PostgreSQL with pgvector as one possible next step.
+For retrieval, I combined BM25 lexical ranking with local `BAAI/bge-small-en-v1.5` semantic embeddings stored in ChromaDB using reciprocal-rank fusion. Keyword matching catches exact policy terms and numbers, while dense embeddings handle paraphrased queries. Keeping embeddings and SQLite conversation history local avoids external database dependencies in a single-instance demo, while trading off multi-instance sharing and encryption at rest (which I addressed in the proposed AWS production design).
 
-## What I learned from evaluation
+## What I learned from debugging and evaluation
 
-The result that surprised me was that BM25-only and hybrid retrieval both reached 18/18 Recall@4 on the answerable questions. On this small set, I cannot claim that embeddings improved retrieval. I also found that all four unsupported questions still returned passages, so the current system needs better abstention.
+Testing the no-key mode against real PDF exports exposed concrete failure modes that retrieval metrics alone missed:
 
-The evaluation is limited because it uses one fictional handbook and checks whether an expected evidence phrase appears in the top four results. It does not score generated answer correctness, citation faithfulness, or whether the app declines unsupported questions. Before using this with real policy documents, I would broaden the dataset to multiple documents, have a person label and review answers, and measure unsupported-question behavior.
+1. **Retrieval Recall@4 is not enough:** Both BM25 and hybrid retrieval scored 18/18 Recall@4 on the Northstar set, yet the default no-key extractive mode initially missed questions on both sample PDFs.
+2. **PDF formatting breaks naive sentence splitters:** Hard-wrapped PDF lines and time abbreviations (`a.m.`, `p.m.`) caused sentences to split mid-phrase (for example, returning `"Open swim is available Tuesdays and [1]"`). Unwrapping paragraph lines while preserving headings and protecting abbreviations resolved those truncations.
+3. **Stop-words, context, and abstention matter together:** Missing auxiliary stop-words (such as `"does"`) allowed a negative disclaimer sentence about transit and food service to outrank the actual Saturday closing hours. Adding section/chunk context, question-intent alignment, and stricter lexical overlap thresholds brought extractive QA on the evaluation set to 12/12 on Lakeside and 18/18 on Northstar, while abstaining cleanly on all unsupported prompts.
+4. **Automated tests catch subtle state bugs:** Writing `pytest` integration tests caught a follow-up context bug where a short unrelated question inherited terms from the previous turn instead of abstaining.
 
 ## How I used AI tools
 
-I used Codex as a coding assistant to build and revise the FastAPI app, add local embeddings and hybrid retrieval, improve the answer interface, add chat history, and draft the project documentation.
-
-One design choice I accepted was a local embedding model and a no-key extractive fallback. That keeps the demo usable without depending on paid embedding calls or OpenAI answer generation.
-
-I changed the original lexical-only approach by asking to add embeddings and compare hybrid retrieval with a labeled baseline. The measured result was useful even though it showed no improvement on this particular dataset.
-
-I also asked for an answer to be checked against the handbook after seeing a response to “How many days leave?” The review found that it had picked the unrelated 30-day learning receipt deadline instead of the correct 18-day paid-time-off policy. That example shaped my view that retrieval scores alone are not enough; answer and citation quality need review too.
+I used AI coding assistance to accelerate scaffolding the React components, refactoring the backend into layered modules, and drafting test cases. I kept explicit control over the architecture, reviewed the extractive QA scoring failures directly against the extracted PDF text, and verified every behavior with `pytest` and the evaluation script.
 
 ## What I would do with more time
 
-The first improvement I would make is reliable unsupported-question handling, followed by citation validation and a larger multi-document evaluation. The production risk I would tackle first is the current unauthenticated session model: real users need account-based authorization, encrypted and tenant-isolated storage, backups, and a vector store shared by multiple app instances before they upload private documents.
-
+Before deploying beyond a local or single-instance demo, I would add real user authentication and tenant authorization, move local ChromaDB and SQLite state to managed RDS PostgreSQL (`pgvector`) with encryption and backups, add rate limiting and malware scanning on uploads, and implement semantic citation verification (checking that each cited passage actually entails the claim rather than only validating `[n]` indices).

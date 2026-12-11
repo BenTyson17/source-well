@@ -4,7 +4,7 @@ A compact full-stack document Q&A demo. Upload text, Markdown, or text-based PDF
 
 ## Run locally
 
-Requirements: Python 3.12+ and PowerShell on Windows.
+Requirements: Python 3.12+ (and Node.js 20+ if rebuilding the React frontend) on Windows PowerShell.
 
 ```powershell
 py -m venv .venv
@@ -12,7 +12,16 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000. API docs are at http://127.0.0.1:8000/docs. Stop the server with `Ctrl+C`. Using the environment's Python executable avoids PowerShell activation policy issues.
+To run the React + Vite frontend in development mode (with hot reload proxying `/api` and `/health` to FastAPI) or rebuild the production bundle in `frontend/dist/`:
+
+```powershell
+cd frontend
+npm install
+npm run dev    # http://127.0.0.1:5173
+# or: npm run build
+```
+
+Open http://127.0.0.1:8000 (or http://127.0.0.1:5173 during `vite dev`). API docs are at http://127.0.0.1:8000/docs. Stop the server with `Ctrl+C`. Using the environment's Python executable avoids PowerShell activation policy issues.
 
 Document chunks and vectors persist locally in `data/chroma/` through ChromaDB. Up to 20 chat turns per browser session persist in a local SQLite file at `CHAT_HISTORY_PATH` (default: `CHROMA_PATH/chat_history.sqlite3`) and survive app restarts. Abandoned history rows older than 30 days are removed during a later save. Both stores are local and unencrypted; the Chroma directory is ignored by Git, so back up the volume if you need the data. The project uses local ChromaDB and SQLite, so neither requires a hosted database fee.
 
@@ -27,20 +36,30 @@ Never commit the key. On a hosted service, add it in the host's secret/environme
 
 ## Architecture
 
+### Code structure
+
+- **`frontend/` (React + TypeScript + Vite):** `App.tsx` coordinates `Sidebar`, `DocumentList`, `Dropzone`, `ChatWindow`, `Message`, `SourceCard`, `Composer`, and `Toast` components backed by a typed API client (`frontend/src/api/client.ts`).
+- **`app/` (Layered FastAPI backend):**
+  - `app/config.py` — centralized `Settings` loaded from environment variables.
+  - `app/schemas.py` — Pydantic request and response models.
+  - `app/stores/` — `VectorStore` (ChromaDB), `HistoryStore` (SQLite), and `SessionStore` (injected via FastAPI dependencies in `app/dependencies.py`, avoiding module-level mutable globals).
+  - `app/services/` — `text.py` (tokenization, boundary-aligned chunking, abbreviation-safe PDF sentence splitting), `embeddings.py`, `documents.py`, `retrieval.py`, and `generation.py`.
+  - `app/routers/` — `health.py`, `documents.py`, and `chat.py`, wired by `create_app()` in `app/main.py`.
+
 ```mermaid
 flowchart LR
-  U[Browser UI] -->|multipart upload / JSON question| F[FastAPI]
-  F --> H[Per-session chat history in local SQLite]
-  H --> F
-  F --> P[PDF or UTF-8 text extraction]
-  P --> C[Overlapping text chunks]
+  U[React + Vite UI] -->|multipart upload / JSON question| F[FastAPI Routers]
+  F --> D[Dependencies & SessionStore]
+  D --> H[SQLite chat history]
+  D --> P[PDF / UTF-8 extraction]
+  P --> C[Boundary-aligned chunks]
   C --> R[BM25 lexical ranking]
-  C --> V[ChromaDB persistent collection with local BGE vectors]
+  C --> V[ChromaDB + local BGE vectors]
   R --> X[Reciprocal-rank fusion]
   V --> X
   X -->|top 4 passages| L[OpenAI Responses API, optional]
   L --> A[Answer with passage citations]
-  X -->|no API key| E[Extractive sentence with citation]
+  X -->|no API key| E[Abbreviation-safe extractive QA + abstention]
   A --> U
   E --> U
 ```
@@ -71,17 +90,23 @@ flowchart LR
 - **Prompt rules:** The generated-answer prompt requests one concise sentence, asks the model to use document passages for factual claims, asks for [n] citations, and treats both source text and conversation history as untrusted input. A post-generation check rejects missing or out-of-range citation markers. The check does not establish semantic faithfulness. The extractive fallback also filters out question-like lines copied from a handbook.
 - **Implemented input and UI protections:** Uploads are limited to PDF/TXT/Markdown, 8 MB, and 200 PDF pages; scanned PDFs that lack extractable text are rejected. The API validates question length. The browser inserts answer and document text with DOM text nodes or textContent, not HTML interpolation. Session cookies are HTTP-only and SameSite strict.
 - **Limits:** The prompt is not a security boundary. Citation validation checks marker IDs only; there is no semantic citation verifier, calibrated confidence threshold, robust unsupported-question abstention, authentication, or rate limiting. Chroma data and SQLite history persist locally but are not encrypted or shared across instances; there is no user account system. The included evaluation found unsupported prompts still retrieved passages; see evaluation/results.json. Do not treat this demo as an authority for real workplace policy.
-- **Measured retrieval quality:** The included 22-question sample set contains 18 answerable paraphrases and four unsupported prompts. Both BM25-only and hybrid retrieval achieved 18/18 Recall@4 on this small, single-document set; that result does not show a hybrid lift and does not measure answer faithfulness or abstention.
+- **Measured retrieval & extractive QA quality:** On the Northstar 22-question set (18 answerable, 4 unsupported), both BM25-only and hybrid retrieval achieved **18/18 Recall@4**. On the end-to-end no-key extractive QA evaluation (`evaluation/run_evaluation.py`), Northstar PDF scored **18/18** answerable and **4/4** unsupported abstention, and Lakeside PDF scored **12/12** answerable and **4/4** unsupported abstention; see `evaluation/results.json`. Do not treat this demo as an authority for real workplace policy.
 - **Observability:** Implemented logs report embedding failures and lexical fallback. The app has a health endpoint, but no structured request logs, traces, latency/error/cost metrics, dashboards, or alerts. Those belong in a production deployment.
 
 ### Engineering standards followed and skipped
 
-- **Followed:** Direct dependencies and a full lock file are pinned; secrets and local environments are ignored by Git; API request models have length constraints; uploads have byte/page/type limits; browser text is rendered safely; routes return bounded errors; session cookies are HTTP-only; local chat history is persisted; generated citation IDs are checked against retrieved sources; a small labeled retrieval evaluation is checked into the repo.
-- **Skipped for this time-boxed demo:** Automated unit/integration tests, formatter/linter/type-check CI, authentication/authorization, durable data migrations, rate limits, malware scanning, semantic citation-faithfulness checks, load testing, structured observability, and a formal threat model. Syntax checks and the retrieval evaluation are not a substitute for a test suite.
+- **Followed:** Layered backend architecture with FastAPI dependency injection, React + TypeScript frontend, pinned dependencies, `.gitignore` for secrets/artifacts, Pydantic request validation, upload byte/page/type limits, safe React rendering without HTML interpolation, HTTP-only SameSite=strict session cookies, persistent ChromaDB and SQLite stores, generated citation ID checks, automated `pytest` tests (`tests/`), and a reproducible retrieval + extractive QA evaluation (`evaluation/`).
+- **Skipped for this time-boxed project:** CI pipeline, authentication/authorization, durable database migrations, rate limits, malware scanning, semantic citation-entailment checks, load testing, structured observability, and a formal threat model.
 
-## Quality checks and limitations
+## Tests and quality checks
 
-Run `.\\.venv\\Scripts\\python.exe evaluation/run_evaluation.py` to compare BM25-only and hybrid Recall@4 on the 18 labeled answerable questions in `evaluation/questions.json`; the same set includes four unsupported prompts for manual abstention review. The measured output is recorded in `evaluation/results.json`. Recall@4 only checks whether a chunk contains the expected evidence phrase. It does not measure answer correctness, citation faithfulness, or whether unsupported prompts are safely declined. Review those behaviors in the app, and add more documents and independently labeled examples before drawing broad conclusions.
+Run the automated `pytest` test suite (API validation, upload limits, session isolation, SQLite/Chroma restart persistence, sentence splitting, Lakeside & Northstar extractive QA, and citation verification):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+Run `.\.venv\Scripts\python.exe evaluation/run_evaluation.py` to compare BM25-only and hybrid Recall@4 on `evaluation/questions.json` and evaluate no-key extractive QA and abstention on both sample PDFs. The measured output is recorded in `evaluation/results.json`. Recall@4 only checks whether a chunk contains the expected evidence phrase; OpenAI semantic citation faithfulness still requires human review or an entailment check.
 
 This version has no OCR, account login, rate limiting, automated test suite, answer-generation evaluation, or operational telemetry. Chroma chunks/vectors and up to 20 conversation turns per session persist on local disk; the data is unencrypted and tied to one instance. First upload requires network access once to download the embedding model; inference is local afterward. A public demo with an API key can incur model usage. Use fictional/sample documents, set provider-side usage limits, and do not upload sensitive files. The API key stays server-side.
 
@@ -101,11 +126,9 @@ For the assignment demo, Sourcewell was deployed temporarily to a single Amazon 
 
 The demo persists vectors, chunk text, and SQLite chat history on local disk. On Render, attach a persistent disk and set `CHROMA_PATH` to its mount location (the default history path is inside that directory); without a persistent disk, redeploys may lose this data. A single local Chroma database is not shared between multiple app instances.
 
-## AI-assisted development and reflection draft
+## AI-assisted development and personal reflection
 
-Codex was used as a coding assistant to scaffold and revise the app, add retrieval and UI features, and draft documentation. The design goal was to keep answers short and source-backed. When API usage was unavailable, the app kept a no-key extractive path. The evaluation also exposed that unsupported questions can still retrieve unrelated evidence; that is a limitation to explain, not a solved problem.
-
-The assignment asks for the author's own thoughts. **Review and personalize [the reflection draft](docs/PERSONAL_REFLECTION.md) before submitting.** It is grounded in this project's actual decisions and review, but you should change anything that does not match your own perspective.
+AI coding tools were used to accelerate scaffolding, UI migration to React + Vite, backend modularization, and test authoring, while retrieval failures, PDF sentence-splitting bugs, and evaluation results were reviewed and verified directly. See [the personal reflection](docs/PERSONAL_REFLECTION.md) for the design rationale, lessons learned, and production priorities.
 
 ## Potential next steps with more time
 

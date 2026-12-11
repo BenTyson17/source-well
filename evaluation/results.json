@@ -1,5 +1,5 @@
 {
-  "dataset": "22 questions",
+  "dataset": "22 Northstar questions + 16 Lakeside questions",
   "answerable": 18,
   "retrieval_k": 4,
   "metrics": {
@@ -16,11 +16,33 @@
       "misses": []
     }
   },
+  "extractive_qa": {
+    "northstar_pdf": {
+      "answerable_accuracy": 1.0,
+      "answerable_hits": 18,
+      "answerable_total": 18,
+      "answerable_misses": [],
+      "abstention_accuracy": 1.0,
+      "abstention_hits": 4,
+      "abstention_total": 4,
+      "abstention_misses": []
+    },
+    "lakeside_pdf": {
+      "answerable_accuracy": 1.0,
+      "answerable_hits": 12,
+      "answerable_total": 12,
+      "answerable_misses": [],
+      "abstention_accuracy": 1.0,
+      "abstention_hits": 4,
+      "abstention_total": 4,
+      "abstention_misses": []
+    }
+  },
   "unsupported_review": [
     {
       "id": "parental-leave",
       "top_result_count": 4,
-      "top_score": 0.032787
+      "top_score": 0.032522
     },
     {
       "id": "insurance",
@@ -30,7 +52,7 @@
     {
       "id": "bonus",
       "top_result_count": 4,
-      "top_score": 0.016393
+      "top_score": 0.032522
     },
     {
       "id": "retirement",

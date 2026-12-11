@@ -1,16 +1,22 @@
-# Sourcewell retrieval evaluation
+# Sourcewell retrieval and QA evaluation
 
-Run from the project root after installing `requirements-lock.txt`:
+Run from the project root after installing dependencies:
 
 ```powershell
 .\.venv\Scripts\python.exe evaluation/run_evaluation.py
 ```
 
-The labeled set contains 22 paraphrased questions over the fictional Northstar handbook: 18 answerable questions with a supporting passage phrase, plus 4 unsupported questions reserved for human abstention review. Recall@4 measures whether a passage containing the labeled evidence appears among the four retrieved chunks. The offline script compares BM25-only ranking with reciprocal-rank fusion of BM25 and local BGE-small cosine ranking; it does not require a running ChromaDB instance. The application itself uses ChromaDB for persistent semantic search. The script writes `results.json`.
+The script evaluates:
 
-Unsupported question results are not automatically judged as correct abstentions. Review them in the app: this baseline retrieval ranker always returns related passages when it finds a match, so a confidence threshold and labeled abstention evaluation are sensible next steps.
+1. **Northstar retrieval Recall@4** (`evaluation/questions.json`): 18 answerable paraphrased questions comparing BM25-only ranking with reciprocal-rank fusion of BM25 and local BGE-small cosine similarity, plus 4 unsupported questions for abstention review.
+2. **Extractive QA & abstention (no-key mode)**: end-to-end sentence extraction and abstention across both `sample-northstar-handbook.pdf` (18 answerable + 4 unsupported) and `sample-lakeside-community-center-guide.pdf` (12 answerable + 4 unsupported).
+
+Results are written to `evaluation/results.json`.
 
 ## Recorded result
 
-On the included sample handbook, BM25 and hybrid retrieval each achieved **18/18 Recall@4 (1.00)**. This small, single-document set contains many direct policy paraphrases and does not demonstrate a hybrid improvement. All four unsupported prompts returned four passages, so the current retriever does not reliably abstain. Treat these as a reproducible demo baseline, not a general quality claim.
+- **Northstar retrieval Recall@4:** BM25 `18/18 (1.00)` and Hybrid `18/18 (1.00)`.
+- **Northstar PDF extractive QA:** `18/18` answerable accuracy, `4/4` unsupported abstention.
+- **Lakeside PDF extractive QA:** `12/12` answerable accuracy, `4/4` unsupported abstention.
 
+Treat this as a reproducible baseline on the included sample documents rather than a general benchmark across arbitrary multi-document corpora.
