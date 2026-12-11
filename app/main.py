@@ -473,7 +473,7 @@ def validate_generated_citations(answer: str, sources: list[dict[str, Any]]) -> 
     return bool(cited) and set(cited).issubset(allowed)
 
 
-def save_chat_turn(
+async def save_chat_turn(
     session_id: str,
     question: str,
     answer: str,
@@ -485,7 +485,7 @@ def save_chat_turn(
     history.append(turn)
     del history[:-MAX_HISTORY_TURNS]
     try:
-        persist_chat_history(session_id)
+        await asyncio.to_thread(persist_chat_history, session_id)
     except Exception as exc:
         global history_store_state
         history_store_state = "unavailable"
@@ -613,12 +613,12 @@ async def chat(body: QuestionRequest, request: Request, response: Response) -> d
     matches = await asyncio.to_thread(retrieve, search_question, libraries[session_id], session_id=session_id)
     if not matches:
         answer = "I could not find a relevant passage in your documents. Try different wording or upload a document about this topic."
-        return save_chat_turn(session_id, question, answer, [], "abstained")
+        return await save_chat_turn(session_id, question, answer, [], "abstained")
     sources = [{"number": i + 1, "name": item["name"], "passage": item["number"], "text": item["text"]} for i, item in enumerate(matches)]
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         answer = extractive_answer(question, sources, context_question)
-        return save_chat_turn(session_id, question, answer, sources, "extractive")
+        return await save_chat_turn(session_id, question, answer, sources, "extractive")
     context = "\n\n".join(f"[{s['number']}] {s['name']} (passage {s['passage']})\n{s['text']}" for s in sources)
     recent_turns = history[-6:]
     dialogue = "\n".join(f"User: {turn['question']}\nAssistant: {turn['answer']}" for turn in recent_turns)
@@ -635,6 +635,6 @@ async def chat(body: QuestionRequest, request: Request, response: Response) -> d
     if not validate_generated_citations(answer, sources):
         logger.warning("Rejected a generated answer with missing or unknown citation markers.")
         answer = "I could not verify the answer citations. Please review the source passages below."
-        return save_chat_turn(session_id, question, answer, sources, "citation_check_failed")
-    return save_chat_turn(session_id, question, answer, sources, "generated")
+        return await save_chat_turn(session_id, question, answer, sources, "citation_check_failed")
+    return await save_chat_turn(session_id, question, answer, sources, "generated")
 
