@@ -1,6 +1,6 @@
 # AWS demo deployment and production scaling plan
 
-Sourcewell was deployed for a temporary assignment demo to a single Amazon Linux 2023 EC2 instance. The app ran in Docker, with local ChromaDB data stored in a named Docker volume on that instance. The deployment used HTTP on port 8000 and a security-group rule limited to the demo operator’s IP. It was a demonstration, not a production setup. The production architecture below is a proposal; the app does not currently use these managed AWS services.
+Sourcewell was deployed for a temporary assignment demo to a single Amazon Linux 2023 EC2 instance. The app ran in Docker, with local ChromaDB data and SQLite chat history stored under the named Docker volume on that instance. The deployment used HTTP on port 8000 and a security-group rule limited to the demo operator’s IP. It was a demonstration, not a production setup. The production architecture below is a proposal; the app does not currently use these managed AWS services.
 
 ## Reproduce the temporary EC2 demo
 
