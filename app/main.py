@@ -139,6 +139,7 @@ def get_session_id(request: Request, response: Response) -> str:
         except Exception as exc:
             global history_store_state
             history_store_state = "unavailable"
+            loaded_histories.add(session_id)
             logger.warning("Could not load saved chat history: %s", type(exc).__name__)
     return session_id
 
@@ -537,6 +538,7 @@ async def get_chat_history(request: Request, response: Response) -> dict[str, An
 
 @app.delete("/api/chat/history")
 async def clear_chat_history(request: Request, response: Response) -> dict[str, bool]:
+    global history_store_state
     session_id = get_session_id(request, response)
     try:
         await asyncio.to_thread(delete_persisted_chat_history, session_id)
