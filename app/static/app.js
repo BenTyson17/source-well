@@ -30,15 +30,16 @@ async function refreshDocuments() {
     const empty = document.createElement('p'); empty.className = 'empty-docs';
     empty.innerHTML = 'Documents you add<br>will appear here.'; list.append(empty); return;
   }
-  for (const document of documents) {
+  for (const docInfo of documents) {
     const row = document.createElement('div'); row.className = 'doc';
     const badge = document.createElement('span'); badge.className = 'doc-badge';
-    badge.textContent = document.name.split('.').pop().slice(0, 3).toUpperCase();
-    const name = document.createElement('span'); name.className = 'doc-name'; name.title = document.name; name.textContent = document.name;
+    badge.textContent = docInfo.name.split('.').pop().slice(0, 3).toUpperCase();
+    const name = document.createElement('span'); name.className = 'doc-name'; name.title = docInfo.name; name.textContent = docInfo.name;
     const remove = document.createElement('button'); remove.className = 'delete-doc'; remove.type = 'button'; remove.textContent = '×';
-    remove.setAttribute('aria-label', `Remove ${document.name}`);
+    remove.setAttribute('aria-label', `Remove ${docInfo.name}`);
     remove.addEventListener('click', async () => {
-      await fetch(`/api/documents/${encodeURIComponent(document.id)}`, { method: 'DELETE' });
+      const response = await fetch(`/api/documents/${encodeURIComponent(docInfo.id)}`, { method: 'DELETE' });
+      if (!response.ok) { toast('Could not remove this document.'); return; }
       await refreshDocuments(); toast('Document removed.');
     });
     row.append(badge, name, remove); list.append(row);
